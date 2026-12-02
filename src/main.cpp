@@ -147,6 +147,13 @@ struct Players {
     int defenseLevel = 0;
     int movementLevel = 0;
 
+    // Cadencia de tiro. attackDelay e o intervalo minimo entre dois disparos;
+    // attackTimer conta pra baixo e so libera o proximo quando chega a zero.
+    // Esta aqui (e nao como const no main) porque e status de personagem: o
+    // ramo de armas da arvore vai mexer no attackDelay.
+    float attackDelay = 0.25f;   // segundos entre um tiro e outro
+    float attackTimer = 0.0f;    // tempo que falta para poder atirar de novo
+
     // ramo do ouro: ainda sem nos na arvore, mas as formulas de drop ja leem daqui
     int goldLevel = 0;         // quantos nos do ramo do ouro ja foram comprados
     int goldDropLevel = 0;     // aumenta a CHANCE de dropar
@@ -954,6 +961,7 @@ int main() {
                 player.body.speed = (float)player.speed;   // aplica o upgrade de movimento
                 player.body.position = GAME.world.Center;
                 player.facingLeft = false;
+                player.attackTimer = 0.0f;   // sem cooldown herdado da run passada
                 player.deathTimer = 0.0f;
                 player.deathHoldTimer = 0.0f;
                 setPlayerAnimation(PLAYER_IDLE);
@@ -1092,6 +1100,9 @@ int main() {
             Vector2 mousePosition = GetMousePosition();
 
             if (CheckCollisionPointRec(mousePosition, resumeButton)) {
+                // Carencia: sem isto, quem despausa segurando o botao ja volta
+                // atirando no mesmo instante, na direcao do botao VOLTAR.
+                player.attackTimer = player.attackDelay;
                 GAME.gameState = PLAYING;
             } else if (CheckCollisionPointRec(mousePosition, menuButton)) {
                 StopMusicStream(gameMusic);
@@ -1371,9 +1382,21 @@ int main() {
         camera.target = (Vector2){player.body.position.x, player.body.position.y};
 
         if (GAME.gameState == PLAYING || GAME.gameState == PLAYER_DYING) {
-            // atirar so enquanto vivo; as balas ja no ar seguem na camera lenta
-            if (GAME.gameState == PLAYING &&
-                IsCursorOnScreen() && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            // ---------------- CADENCIA DE TIRO ----------------
+            // O timer conta pra baixo todo frame e so libera outro disparo quando
+            // chega a zero. Segurando o botao, sai uma rajada no ritmo do
+            // attackDelay; como ele comeca em zero, o primeiro tiro e imediato.
+            if (player.attackTimer > 0.0f)
+                player.attackTimer -= getWorldDeltaTime();
+
+            // Atirar so enquanto vivo; as balas ja no ar seguem na camera lenta.
+            // Usa frameState (e nao GAME.gameState): despausando com um clique, o
+            // mesmo frame nao pode ja sair atirando na direcao do botao.
+            if (frameState == PLAYING && IsCursorOnScreen() &&
+                IsMouseButtonDown(MOUSE_BUTTON_LEFT) && player.attackTimer <= 0.0f) {
+
+                player.attackTimer = player.attackDelay;
+
                 Vector2 direction = Vector2Normalize(Vector2Subtract(mouseWorld, player.body.position));
 
                 Projectile p;
@@ -2016,11 +2039,6 @@ int main() {
     UnloadTexture(zombieSprites.walk);
     UnloadTexture(zombieSprites.attack);
     UnloadTexture(zombieSprites.dead);
-
-    UnloadTexture(propSprites.bush);
-    UnloadTexture(propSprites.rock);
-    UnloadTexture(propSprites.tree1);
-    UnloadTexture(propSprites.tree2);
 
     UnloadTexture(effectsSprites.coin);
 
