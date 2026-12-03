@@ -26,6 +26,40 @@
 // Tipo normal novo entra ANTES deles.
 enum EnemyType { ZOMBIE, WOLF, SKELETON, MINOTAUR_1, MINOTAUR_2, MINOTAUR_3 };
 
+// ---------------------------------------------------------------------------
+//  DIFICULDADE
+// ---------------------------------------------------------------------------
+// Escolhida no inicio de cada run e valida para ela inteira. O NORMAL e o jogo
+// como ele e: todos os multiplicadores valem 1, entao mexer nos numeros base
+// dos inimigos continua sendo mexer no normal, e os outros dois modos andam
+// junto sozinhos.
+//
+// A dificuldade NAO mexe no dano dos inimigos - so em vida, agilidade e ouro.
+// Dano e o numero que o player aprende a respeitar; mudar isso junto faria o
+// facil virar outro jogo em vez de uma barra de vida mais curta.
+enum Difficulty { DIFFICULTY_EASY, DIFFICULTY_NORMAL, DIFFICULTY_HARD,
+                  DIFFICULTY_COUNT };
+
+struct DifficultySettings {
+    const char* name;
+    const char* summary;       // uma linha, para a tela de escolha
+    const char* detail;        // o que muda, em miudos
+
+    float enemyHealthScale;    // vale para TODO inimigo, chefe incluso
+    float enemySpeedScale;     // velocidade de andar
+    float enemyAnimScale;      // <1 = animacao mais rapida, o golpe sai antes
+    float chaseRangeScale;     // o quanto alem da tela ele ja vem atras
+
+    int goldValueBonus;        // soma no minimo e no maximo de cada drop
+};
+
+extern const DifficultySettings DIFFICULTIES[DIFFICULTY_COUNT];
+
+// Teto de velocidade de inimigo normal. O player comeca com 3,8: sem este
+// teto, o lobo (3,5) no dificil passaria para 4,0 e ficaria mais rapido que
+// ele, e fugir deixaria de ser uma opcao em vez de ficar dificil.
+inline constexpr float enemySpeedCap = 3.7f;
+
 // Como o xp cai do inimigo. O player escolhe nas configuracoes: muitos orbes
 // de 1 xp ficam melhor de ver, mas pesam quando a tela enche.
 enum XpOrbMode { XP_ORBS_MANY, XP_ORBS_SINGLE };
@@ -37,7 +71,7 @@ enum UpgradeId {
     UP_DAMAGE, UP_MAX_HEALTH, UP_DEFENSE, UP_SPEED,
     UP_FIRE_RATE, UP_DASH_COOLDOWN, UP_MAGNET, UP_HEAL,
     UP_MULTISHOT, UP_PIERCE, UP_DASH_DAMAGE, UP_LIFESTEAL,
-    UP_SMG, UP_REGEN,
+    UP_SMG, UP_REGEN, UP_RANGE,
     UPGRADE_COUNT
 };
 
@@ -98,6 +132,11 @@ struct PlayerRunStats {
     // regenCarry ate fechar 1 de vida.
     float healthRegen = 0.0f;
     float regenCarry  = 0.0f;
+
+    // Alcance do tiro, em PIXELS percorridos antes da bala sumir. Era um tempo
+    // de tela fixo de 5s que, na velocidade da bala, dava 3000px - quase cinco
+    // vezes a metade da tela, ou seja, alcance nenhum na pratica.
+    float projectileRange = 420.0f;
 
     // Multiplicador do dano de CADA projetil, aplicado na hora do disparo.
     // Fica separado do attackPower de proposito: assim as melhorias de dano
@@ -187,6 +226,11 @@ inline constexpr float skeletonChanceMax    = 0.40f;
 // cartas da 2 de vida por segundo - forte, mas ainda longe do vampirismo no
 // talo, que com a tela cheia de inimigo cura muito mais que isso.
 inline constexpr float healthRegenPerStack = 0.5f;
+
+// Quanto cada carta de +ALCANCE multiplica o alcance do tiro. Composto, entao
+// as quatro cartas juntas levam os 420px base para ~1025 - mais que o dobro,
+// e ainda bem abaixo dos 3000 de antes.
+inline constexpr float projectileRangeGrowth = 1.25f;
 
 // Vida e dano dos inimigos normais crescem com a run. Os DOIS medidores
 // contam e vale o que estiver mais adiantado: so por mortes, dava para segurar

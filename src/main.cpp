@@ -4,6 +4,7 @@
 #include "skillTreeDescriptions.h"
 #include "worldGeneration.h"
 #include "runProgression.h"   // xp, nivel e melhorias da run
+#include "pathfinding.h"      // A* e linha de visada, para a perseguicao
 #include <algorithm>   // sort, para a ordenacao por Y do desenho
 #include <math.h>
 #include <stdio.h>   // sscanf, para ler o settings.txt; remove, para apagar o save
@@ -17,6 +18,42 @@ using namespace std;
 
 mt19937 gen{};
 
+// ---------------------------------------------------------------------------
+//  AJUSTES DA PERSEGUICAO COM CAMINHO (A*)
+// ---------------------------------------------------------------------------
+// Quantos pontos de caminho cada inimigo guarda. Depois da suavizacao um
+// caminho tipico tem 2 ou 3; 12 e folga para contornar um lago inteiro.
+const int enemyPathCapacity = 12;
+
+// Teto de buscas por frame, somando TODOS os inimigos. Medido no build de
+// debug (que e o sem -O2, o mais lento): 0,54ms por busca em media. Tres por
+// frame dao ~1,6ms dos 16,7 disponiveis, e no release isso cai para menos de
+// meio. Ninguem fica sem caminho por causa da cota: quem acabou de calcular
+// segura o dele por meio segundo e devolve a vez.
+const int maxPathSearchesPerFrame = 3;
+int pathSearchesThisFrame = 0;
+
+// Teto de nos por busca. Estourando, o A* devolve o trecho que chegou mais
+// perto em vez de nada: o inimigo anda na direcao certa e tenta de novo
+// depois, em vez de congelar esperando um caminho completo. Na pratica a
+// busca tipica no mapa do jogo gasta ~470 nos, entao este teto so pega caso
+// patologico - e e ele que segura o pior caso em ~2,5ms.
+const int enemyPathNodeBudget = 1500;
+
+// De quanto em quanto tempo o caminho e refeito, e o quanto o player pode se
+// afastar de onde ele apontava antes de valer a pena refazer na hora.
+const float enemyPathRefreshTime = 0.5f;
+const float enemyPathGoalTolerance = 64.0f;   // 2 tiles
+
+// Espera depois de uma busca que nao deu em nada (sem rota, ou obstaculo
+// grande demais para o orcamento). Sem ela, esse inimigo tentaria de novo em
+// TODO frame e sozinho comeria a cota de todos os outros - foi o que o teste
+// de perseguicao pegou: 7797 buscas em 8000 frames, de um inimigo so.
+const float enemyPathFailureDelay = 0.8f;
+
+// A que distancia do ponto ele considera que chegou e segue para o proximo.
+const float enemyPathWaypointRadius = 12.0f;
+
 //-----------------------------------------------------------------------------------------
 // ENUMS
 enum PlayerSkin { KITSUNE, GANGSTER, SOLDIER};
@@ -27,7 +64,8 @@ enum PlayerAnimation { PLAYER_RUN, PLAYER_IDLE, PLAYER_ATTACK, PLAYER_DEAD};
 
 // LEVEL_UP e a tela das 3 melhorias. Ela NAO esta na cadeia do ESC de
 // proposito: o player e obrigado a escolher uma antes de poder pausar de novo.
-enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, LEVEL_UP, PLAYER_DYING, GAME_OVER };
+// DIFFICULTY e a tela que abre ao clicar JOGAR, antes da run comecar.
+enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, LEVEL_UP, PLAYER_DYING, GAME_OVER, DIFFICULTY };
 
 enum EnemyState { ROAMING, SEARCHING, ATTACKING, IDLE, DYING};
 
@@ -60,6 +98,13 @@ struct Projectile {
     float screenTime = 0.0f;
     int damage = 10;
     int life = 1;   // quantos inimigos ainda aguenta atravessar
+
+    // Alcance: a bala some depois de percorrer maxRange pixels. Medido em
+    // distancia, e nao em tempo, porque e assim que o player enxerga - "ate
+    // onde o tiro chega" - e porque assim o numero nao muda se a velocidade
+    // da bala for mexida depois.
+    float travelled = 0.0f;
+    float maxRange = 420.0f;
 
     // Quem esta bala JA acertou. Sem esta lista, a bala perfurante continua
     // sobreposta ao mesmo inimigo no frame seguinte e gasta toda a perfuracao
@@ -137,6 +182,17 @@ struct Enemy {
     float deathHoldTimer = 0.0f;
 
     float hitFlashTimer = 0.0f;
+
+    // ---- CAMINHO ATE O PLAYER (A*) ----
+    // Guardado em vetor fixo, e nao em std::vector: sao centenas de inimigos,
+    // e cada um alocando e liberando memoria a cada recalculo seria um custo
+    // escondido por frame. Depois da suavizacao um caminho raramente passa de
+    // meia duzia de pontos, entao 12 sobra.
+    Vector2 pathPoints[enemyPathCapacity];
+    int pathCount = 0;        // pontos validos em pathPoints
+    int pathIndex = 0;        // para qual deles ele esta indo agora
+    float pathTimer = 0.0f;   // quanto falta para o caminho vencer
+    Vector2 pathGoal = { 0.0f, 0.0f };   // onde o player estava quando foi calculado
 
     // Tempo que ainda falta da animacao de dano. Vale so para quem tem planilha
     // de dano (hoje, o esqueleto). E puramente visual: nao vira estado, nao
@@ -245,6 +301,11 @@ struct GameStructure {
     // a dificuldade da run E os gatilhos de minotauro, e e o que o HUD mostra.
     int normalEnemiesKilled = 0;
     int bossesSpawned = 0;
+
+    // Dificuldade da run atual. Escolhida na tela que abre ao clicar JOGAR e
+    // guardada no settings.txt, para vir ja marcada na proxima vez. Reiniciar
+    // pela pausa nao pergunta de novo: repete a mesma.
+    Difficulty difficulty = DIFFICULTY_NORMAL;
 
     // Experiencia, nivel e melhorias da partida atual. Tudo em runProgression.h:
     // o startGame chama run.reset() e a run nova nasce no nivel 1.
@@ -649,17 +710,34 @@ Enemy createEnemy(EnemyType type) {
             // lobo (3,5), e ainda fica abaixo do player (3,8), entao da para
             // fugir correndo - so que por pouco, e so de um de cada vez.
             enemy.body.speed = 2.9f;
-            enemy.healthPoints = 30;   // 3 tiros no dano base, contra 5 do zumbi
+            enemy.healthPoints = 20;   // 2 tiros no dano base (10)
             enemy.powerPoints = 4;     // o perigo dele e a quantidade
             break;
 
         case ZOMBIE:
         default:
             enemy.body.speed = 2.0f;
-            enemy.healthPoints = 50;
+            enemy.healthPoints = 35;   // 4 tiros no dano base (10)
             enemy.powerPoints = 5;
             break;
     }
+
+    // ---- DIFICULDADE ----
+    // Vale para TODO inimigo, chefe incluso, e e o PRIMEIRO modificador: ela
+    // desloca a base, e o escalonamento da run vem depois, em cima do valor ja
+    // deslocado. O dano fica de fora de proposito (veja runProgression.h).
+    const DifficultySettings& rules = DIFFICULTIES[GAME.difficulty];
+
+    enemy.healthPoints = (int)(enemy.healthPoints * rules.enemyHealthScale);
+    if (enemy.healthPoints < 1)
+        enemy.healthPoints = 1;
+
+    enemy.body.speed *= rules.enemySpeedScale;
+
+    // O teto so pega inimigo normal: o chefe anda devagar e nunca chega perto
+    // dele, e mesmo que chegasse, fugir de chefe nao e o plano.
+    if (enemy.body.speed > enemySpeedCap)
+        enemy.body.speed = enemySpeedCap;
 
     // Inimigo normal nasce mais forte conforme a run avanca. O chefe fica de
     // fora: ele ja nasce grande e em marcos fixos, escalar os dois dobraria a
@@ -823,6 +901,105 @@ void spawnEnemy(vector<Enemy>& enemies, EnemyType type) {
 // Move os inimigos em direção ao player de acordo com sua posição (x, y)
 // OBS: o tamanho do vetor é lido com enemies.size() porque inimigos mortos são
 // removidos do vetor durante a partida (a quantidade não é mais fixa).
+// Vista do mapa para o A*. Aponta direto para o vetor de tiles, sem copia.
+// Tudo que nao e FLOOR bloqueia, e isso ja inclui arvore, pedra e lago, porque
+// a geracao do mundo carimba os props no grid.
+PathfindingGrid getPathfindingGrid() {
+    PathfindingGrid grid;
+    grid.tiles = tiles.data();
+    grid.width = GAME.MAP_W;
+    grid.height = GAME.MAP_H;
+    grid.tileSize = (float)GAME.TILE;
+
+    return grid;
+}
+
+// Para onde este inimigo deve andar para chegar no player.
+//
+// A regra e: so busca caminho quem precisa. Com o player a vista - o caso
+// comum, e de longe o mais frequente - vai reto e nao custa nada. Sem visada
+// (uma parede, um lago, um bosque no meio), ai sim entra o A*, que e caro e
+// por isso tem cota por frame e prazo de validade.
+Vector2 chaseDirection(Enemy& enemy, bool isBoss, float deltaTime) {
+    const Vector2 toPlayer =
+        Vector2Subtract(player.body.position, enemy.body.position);
+
+    enemy.pathTimer -= deltaTime;
+
+    // O chefe nao colide com prop nenhum (ele nem passa pelo
+    // moveWithCollision), entao caminho para ele seria calculo jogado fora.
+    if (isBoss) {
+        enemy.pathCount = 0;
+        return toPlayer;
+    }
+
+    const PathfindingGrid grid = getPathfindingGrid();
+
+    if (hasLineOfSight(grid, enemy.body.position, player.body.position)) {
+        enemy.pathCount = 0;
+        return toPlayer;
+    }
+
+    // Quem manda no recalculo e o pathTimer, e so ele. Parece detalhe, mas e o
+    // que impede o inimigo sem rota de buscar todo frame: a busca que falha
+    // tambem arma o timer, com uma espera maior.
+    //
+    // O player ter se afastado do destino do caminho antecipa o recalculo -
+    // mas so para quem TEM caminho, senao a falha voltaria a tentar sempre.
+    const bool goalMoved =
+        enemy.pathCount > 0 &&
+        Vector2Distance(player.body.position, enemy.pathGoal) >
+            enemyPathGoalTolerance;
+
+    if ((enemy.pathTimer <= 0.0f || goalMoved) &&
+        pathSearchesThisFrame < maxPathSearchesPerFrame) {
+        pathSearchesThisFrame++;
+
+        // Reaproveitado entre as buscas: sem isto seria uma alocacao por
+        // inimigo por recalculo.
+        static vector<Vector2> foundPath;
+
+        findPath(grid, enemy.body.position, player.body.position,
+                 foundPath, enemyPathNodeBudget);
+
+        enemy.pathCount = 0;
+
+        for (const Vector2& point : foundPath) {
+            if (enemy.pathCount >= enemyPathCapacity)
+                break;
+
+            enemy.pathPoints[enemy.pathCount++] = point;
+        }
+
+        enemy.pathIndex = 0;
+        enemy.pathGoal = player.body.position;
+
+        // Prazo sorteado em volta do valor base: assim os inimigos nao vencem
+        // todos no mesmo frame e nao disputam a cota em bloco.
+        uniform_real_distribution<float> ranRefresh(0.8f, 1.2f);
+
+        enemy.pathTimer = (enemy.pathCount > 0 ? enemyPathRefreshTime
+                                               : enemyPathFailureDelay)
+                        * ranRefresh(gen);
+    }
+
+    // Risca os pontos que ele ja alcancou.
+    while (enemy.pathIndex < enemy.pathCount &&
+           Vector2Distance(enemy.body.position,
+                           enemy.pathPoints[enemy.pathIndex]) <
+               enemyPathWaypointRadius)
+        enemy.pathIndex++;
+
+    if (enemy.pathIndex < enemy.pathCount)
+        return Vector2Subtract(enemy.pathPoints[enemy.pathIndex],
+                               enemy.body.position);
+
+    // Sem caminho utilizavel: ou a cota do frame acabou, ou a busca nao achou
+    // rota nenhuma. Volta ao reto - e o desvio pelo lado, que ja existia,
+    // continua valendo como ultima rede quando ele esbarrar.
+    return toPlayer;
+}
+
 void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
     Enemy& enemy = enemies[enemyIndex];
     enemy.movedThisFrame = false;
@@ -862,12 +1039,13 @@ void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
         enemy.roamingMovementTimer -= deltaTime;
         direction = enemy.roamingDirection;
     } else if (enemy.enemyState == EnemyState::SEARCHING || isBoss) {
-        // Com um desvio em andamento ele anda de lado; senao, vai reto no player.
+        // Com um desvio em andamento ele anda de lado; senao, segue o caminho
+        // (que vira linha reta sempre que o player estiver a vista).
         if (enemy.detourTimer > 0.0f) {
             enemy.detourTimer -= deltaTime;
             direction = enemy.detourDirection;
         } else {
-            direction = Vector2Subtract(player.body.position, enemy.body.position);
+            direction = chaseDirection(enemy, isBoss, deltaTime);
         }
 
         // Perseguindo, ele encara o PLAYER - e nao o rumo em que esta andando.
@@ -1105,12 +1283,20 @@ void loadSettings(int& volume, bool& fullscreen, XpOrbMode& xpOrbMode) {
     fullscreen = readKeyedInt(fileText, "fullscreen", fullscreen ? 1 : 0) != 0;
 
     const int savedOrbMode = readKeyedInt(fileText, "xpOrbMode", (int)xpOrbMode);
+    const int savedDifficulty =
+        readKeyedInt(fileText, "difficulty", (int)GAME.difficulty);
 
     UnloadFileText(fileText);
 
     // o arquivo pode ter sido editado na mao: nao confie no numero
     volume = (int)Clamp((float)volume, 0.0f, 100.0f);
     xpOrbMode = (savedOrbMode == (int)XP_ORBS_SINGLE) ? XP_ORBS_SINGLE : XP_ORBS_MANY;
+
+    // Fora da faixa (arquivo de outra versao, ou editado na mao) cai no
+    // normal, e nao num indice que leria fora da tabela.
+    GAME.difficulty = (savedDifficulty >= 0 && savedDifficulty < DIFFICULTY_COUNT)
+        ? (Difficulty)savedDifficulty
+        : DIFFICULTY_NORMAL;
 }
 
 void saveSettings(int volume, bool fullscreen, XpOrbMode xpOrbMode) {
@@ -1118,8 +1304,9 @@ void saveSettings(int volume, bool fullscreen, XpOrbMode xpOrbMode) {
     SaveFileText(settingsFilePath, (char*)TextFormat(
         "musicVolume=%d\n"
         "fullscreen=%d\n"
-        "xpOrbMode=%d\n",
-        volume, fullscreen ? 1 : 0, (int)xpOrbMode));
+        "xpOrbMode=%d\n"
+        "difficulty=%d\n",
+        volume, fullscreen ? 1 : 0, (int)xpOrbMode, (int)GAME.difficulty));
 }
 
 // ---------------- PROGRESSO SALVO EM DISCO ----------------
@@ -1746,6 +1933,34 @@ int main() {
     const Rectangle menuButton = { 490.0f, 400.0f, 300.0f, 55.0f };
     const Rectangle settingsButton = { 490.0f, 470.0f, 300.0f, 55.0f };
     const Rectangle settingsBackButton = { 490.0f, 500.0f, 300.0f, 55.0f };
+
+    // ---- TELA DE DIFICULDADE ----
+    // Tres cartas lado a lado, no mesmo desenho das cartas de melhoria de
+    // nivel, que o player ja conhece.
+    const Rectangle difficultyPanel = { 220.0f, 120.0f, 840.0f, 440.0f };
+    const float difficultyCardW = 240.0f;
+    const float difficultyCardH = 230.0f;
+    const float difficultyCardGap = 30.0f;
+    const float difficultyCardY = 230.0f;
+    const float difficultyFirstCardX =
+        GAME.screen.Center.x - (difficultyCardW * 3 + difficultyCardGap * 2) / 2.0f;
+
+    Rectangle difficultyCards[DIFFICULTY_COUNT];
+
+    for (int i = 0; i < DIFFICULTY_COUNT; i++)
+        difficultyCards[i] = {
+            difficultyFirstCardX + (difficultyCardW + difficultyCardGap) * i,
+            difficultyCardY, difficultyCardW, difficultyCardH
+        };
+
+    const Rectangle difficultyBackButton = { 490.0f, 500.0f, 300.0f, 48.0f };
+
+    // Cor de cada modo: verde calmo, azul neutro, vermelho de aviso.
+    const Color difficultyColors[DIFFICULTY_COUNT] = {
+        (Color){  60, 140,  70, 255 },
+        (Color){  45,  90, 160, 255 },
+        (Color){ 150,  55,  55, 255 }
+    };
     const Rectangle musicSlider = { 500.0f, 330.0f, 280.0f, 8.0f };
     const Rectangle musicSliderHitArea = { 475.0f, 300.0f, 330.0f, 70.0f };
 
@@ -1975,6 +2190,7 @@ int main() {
         player.damageScale      = playerDefaults.damageScale;
         player.healthRegen      = playerDefaults.healthRegen;
         player.regenCarry       = playerDefaults.regenCarry;
+        player.projectileRange  = playerDefaults.projectileRange;
 
         // Depois do reset acima, senao a vida cheia seria a da run passada.
         player.healthPoints = player.maxHealthPoints;
@@ -2053,7 +2269,9 @@ int main() {
         if (frameState == MENU) {
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
                  CheckCollisionPointRec(GetMousePosition(), startButton)) {
-                startGame();
+                // JOGAR nao comeca a run: abre a escolha de dificuldade, e e
+                // ela que chama o startGame.
+                GAME.gameState = DIFFICULTY;
             }
 
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
@@ -2087,6 +2305,32 @@ int main() {
             if (IsKeyPressed(KEY_F12) &&
                 (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) {
                 resetSaveState();
+            }
+        }
+
+        // ---- ESCOLHA DE DIFICULDADE ----
+        // Clicar numa carta ja comeca a run: nao tem botao de confirmar, que
+        // seria um clique a mais para dizer a mesma coisa. Reiniciar pela
+        // pausa nao passa por aqui e repete a dificuldade da run anterior.
+        if (frameState == DIFFICULTY) {
+            const Vector2 difficultyCursor = GetMousePosition();
+
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+                CheckCollisionPointRec(difficultyCursor, difficultyBackButton)) {
+                GAME.gameState = MENU;
+            } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                for (int i = 0; i < DIFFICULTY_COUNT; i++) {
+                    if (!CheckCollisionPointRec(difficultyCursor, difficultyCards[i]))
+                        continue;
+
+                    GAME.difficulty = (Difficulty)i;
+
+                    // Gravada agora para vir ja marcada na proxima vez que
+                    // abrir o jogo.
+                    saveSettings(musicVolume, fullscreenEnabled, xpOrbMode);
+                    startGame();
+                    break;
+                }
             }
         }
 
@@ -2307,7 +2551,7 @@ int main() {
         // Nas configuracoes, quem manda e a tela de tras: aberta pelo menu, quem
         // precisa continuar sendo alimentada e a musica do menu.
         bool onMenuMusic = GAME.gameState == MENU || GAME.gameState == STATUS_TREE ||
-            GAME.gameState == INSTRUCTIONS ||
+            GAME.gameState == INSTRUCTIONS || GAME.gameState == DIFFICULTY ||
             (GAME.gameState == SETTINGS && settingsReturnState == MENU);
 
         if (onMenuMusic)
@@ -2552,6 +2796,8 @@ int main() {
                 GAME.gameState = MENU;
             else if (GAME.gameState == INSTRUCTIONS)
                 GAME.gameState = MENU;
+            else if (GAME.gameState == DIFFICULTY)
+                GAME.gameState = MENU;
             else if (GAME.gameState == PLAYING)
                 GAME.gameState = PAUSED;
             else if (GAME.gameState == PAUSED)
@@ -2645,16 +2891,49 @@ int main() {
             visibleWorldBottomRight.y - visibleWorldTopLeft.y
         };
 
+        // Alcance de perseguicao: a area em que o inimigo deixa de vagar e vem
+        // atras do player. E a tela, esticada pela dificuldade em volta do
+        // MESMO centro - no dificil os que estao logo fora do campo de visao ja
+        // vem junto, em vez de so serem notados quando aparecem.
+        //
+        // Separado do visibleWorld porque aquele tambem corta o que nao
+        // precisa ser desenhado: esticar o mesmo retangulo faria o jogo
+        // desenhar props fora da tela de graca.
+        const float chaseScale = DIFFICULTIES[GAME.difficulty].chaseRangeScale;
+
+        Rectangle chaseArea = {
+            visibleWorld.x - visibleWorld.width  * (chaseScale - 1.0f) / 2.0f,
+            visibleWorld.y - visibleWorld.height * (chaseScale - 1.0f) / 2.0f,
+            visibleWorld.width  * chaseScale,
+            visibleWorld.height * chaseScale
+        };
+
         if (GAME.gameState == PLAYING || GAME.gameState == PLAYER_DYING) {
+            // Zera a cota de buscas de caminho deste frame. E ela que impede
+            // que uma tela cheia de inimigo sem visada vire uma enxurrada de
+            // A* no mesmo frame.
+            pathSearchesThisFrame = 0;
+
             for (int i = 0; i < (int)GAME.enemies.size(); i++) {
                 Enemy& enemy = GAME.enemies[i];
                 EnemySprites& enemySprites = getEnemySprites(enemy.type);
+
+                // Duracao de quadro deste inimigo JA com a dificuldade. No
+                // dificil ela encurta, e com ela encurta a animacao de ataque:
+                // o golpe sai antes, entao eles batem com mais frequencia.
+                // Calculada aqui, e nao gravada no EnemySprites, porque aquele
+                // struct e compartilhado por todos os inimigos do tipo -
+                // multiplicar ele seria multiplicar de novo a cada troca de
+                // dificuldade, acumulando sem parar.
+                const float enemyFrameDuration =
+                    enemySprites.animDuration *
+                    DIFFICULTIES[GAME.difficulty].enemyAnimScale;
 
                 // Animacao de andar, de cada inimigo e na contagem de frames
                 // da planilha dele. Substitui o contador global, que com
                 // planilhas de 8, 10 e 12 frames nunca batia para todos.
                 enemy.walkFrameTimer += getWorldDeltaTime();
-                if (enemy.walkFrameTimer >= enemySprites.animDuration) {
+                if (enemy.walkFrameTimer >= enemyFrameDuration) {
                     enemy.walkFrameTimer = 0.0f;
                     enemy.walkFrame++;
 
@@ -2669,7 +2948,7 @@ int main() {
                         if (enemy.deathFrame < enemySprites.deadFrames - 1) {
                             enemy.deathFrameTimer += getWorldDeltaTime();
 
-                            if (enemy.deathFrameTimer >= enemySprites.animDuration) {
+                            if (enemy.deathFrameTimer >= enemyFrameDuration) {
                                 enemy.deathFrameTimer = 0.0f;
                                 enemy.deathFrame++;
                             }
@@ -2693,7 +2972,7 @@ int main() {
 
                         enemy.attackFrameTimer += attackDeltaTime;
 
-                        if (enemy.attackFrameTimer >= enemySprites.animDuration) {
+                        if (enemy.attackFrameTimer >= enemyFrameDuration) {
                             enemy.attackFrameTimer = 0.0f;
 
                             if (enemy.attackFrame < lastFrame || !profile.leaps)
@@ -2849,7 +3128,7 @@ int main() {
                                 ? Vector2Normalize(toPlayer)
                                 : Vector2{ 1.0f, 0.0f };
                             enemy.attackSpeed = enemy.body.speed * 60.0f;   // px/s da corrida
-                        } else if (CheckCollisionPointRec(enemy.body.position, visibleWorld)) {
+                        } else if (CheckCollisionPointRec(enemy.body.position, chaseArea)) {
                             enemy.enemyState = EnemyState::SEARCHING;
                         } else {
                             enemy.enemyState = EnemyState::ROAMING;
@@ -2980,6 +3259,7 @@ int main() {
                         // life ja era o contador de quantos inimigos a bala
                         // aguenta antes de sumir: o perfurante so soma nele.
                         p.life          = 1 + player.projectilePierce;
+                        p.maxRange      = player.projectileRange;
                         p.body.collider.offset = { 0, 0 };
                         p.body.collider.size = { 10, 8 };
                         GAME.projectiles.push_back(p);
@@ -3070,13 +3350,20 @@ int main() {
                     if (bullet.life <= 0) break;
                 }
 
-                if (bullet.screenTime > 5.0f || bullet.life <= 0) {
+                // Fim de linha: acabou o alcance, ou ja atravessou todos os
+                // inimigos que aguentava. O tempo de tela continua como rede
+                // de seguranca, para nenhuma bala ficar presa no vetor caso o
+                // alcance seja ajustado para um valor absurdo.
+                if (bullet.travelled >= bullet.maxRange ||
+                    bullet.screenTime > 10.0f || bullet.life <= 0) {
                     GAME.projectiles.erase(GAME.projectiles.begin() + i);
                     continue;
                 }
 
+                const float bulletStep = bullet.body.speed * GAME.worldTimeScale;
+
                 Vector2 nextBulletPosition = Vector2Add(bullet.body.position,
-                    Vector2Scale(bullet.direction, bullet.body.speed * GAME.worldTimeScale));
+                    Vector2Scale(bullet.direction, bulletStep));
 
                 // A bala para na arvore/pedra em vez de atravessar. A faisca
                 // sai na posicao ANTERIOR, que e a ultima fora do obstaculo -
@@ -3088,6 +3375,7 @@ int main() {
                 }
 
                 bullet.body.position = nextBulletPosition;
+                bullet.travelled += bulletStep;
             }
 
             // ---- FAISCAS DE IMPACTO ----
@@ -3175,9 +3463,22 @@ int main() {
                         player.goldDropLevel * goldDropChancePerLevel;
 
                     if (ranChance(gen) < dropChance) {
-                        uniform_int_distribution<int> ranValue(
-                            goldBaseMinValue + player.goldAmountLevel * goldValuePerLevel,
-                            goldBaseMaxValue + player.goldAmountLevel * goldValuePerLevel);
+                        // A dificuldade mexe na QUANTIDADE por drop, nao na
+                        // chance: no facil larga 1 a 2, no dificil 2 a 4. O
+                        // piso de 1 evita que o facil chegue a largar zero
+                        // moeda, que seria um drop que nao vale nada.
+                        const int goldBonus =
+                            DIFFICULTIES[GAME.difficulty].goldValueBonus;
+
+                        int goldMin = goldBaseMinValue +
+                            player.goldAmountLevel * goldValuePerLevel + goldBonus;
+                        int goldMax = goldBaseMaxValue +
+                            player.goldAmountLevel * goldValuePerLevel + goldBonus;
+
+                        if (goldMin < 1) goldMin = 1;
+                        if (goldMax < goldMin) goldMax = goldMin;
+
+                        uniform_int_distribution<int> ranValue(goldMin, goldMax);
 
                         GoldDrop drop;
                         // cai nos pes do inimigo, nao no centro do sprite
@@ -3446,6 +3747,138 @@ int main() {
                     DrawText("SAVE RESETADO",
                         (int)GAME.screen.Center.x - MeasureText("SAVE RESETADO", 24) / 2,
                         (int)GAME.screen.Center.y + 210, 24, GOLD);
+            } else if (GAME.gameState == DIFFICULTY) {
+                // ---- TELA DE ESCOLHA DE DIFICULDADE ----
+                DrawTexturePro(
+                    menuBackground,
+                    (Rectangle){0, 0, (float)menuBackground.width, (float)menuBackground.height},
+                    (Rectangle){0, 0, (float)GAME.screen.Width, (float)GAME.screen.Height},
+                    (Vector2){0, 0},
+                    0.0f,
+                    WHITE
+                );
+                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, Fade(BLACK, 0.7f));
+
+                DrawRectangleRec(difficultyPanel, Fade(BLACK, 0.85f));
+                DrawRectangleLinesEx(difficultyPanel, 3.0f, WHITE);
+
+                DrawText("DIFICULDADE",
+                    (int)GAME.screen.Center.x - MeasureText("DIFICULDADE", 36) / 2,
+                    150, 36, WHITE);
+
+                const char* subtitle = "vale para esta run inteira";
+                DrawText(subtitle,
+                    (int)GAME.screen.Center.x - MeasureText(subtitle, 16) / 2,
+                    196, 16, Fade(WHITE, 0.6f));
+
+                const Vector2 difficultyCursor = GetMousePosition();
+
+                for (int i = 0; i < DIFFICULTY_COUNT; i++) {
+                    const DifficultySettings& mode = DIFFICULTIES[i];
+                    const Rectangle card = difficultyCards[i];
+
+                    const bool hovered =
+                        CheckCollisionPointRec(difficultyCursor, card);
+
+                    // A que ja esta escolhida (a da ultima run) fica marcada,
+                    // para o player ver no que jogou da ultima vez.
+                    const bool current = (Difficulty)i == GAME.difficulty;
+
+                    DrawRectangleRec(card,
+                        hovered ? difficultyColors[i]
+                                : Fade(difficultyColors[i], 0.45f));
+
+                    DrawRectangleLinesEx(card, current ? 4.0f : 2.0f,
+                        current ? GOLD : WHITE);
+
+                    DrawText(mode.name,
+                        (int)(card.x + card.width / 2.0f - MeasureText(mode.name, 28) / 2.0f),
+                        (int)card.y + 24, 28, WHITE);
+
+                    DrawText(mode.summary,
+                        (int)(card.x + card.width / 2.0f - MeasureText(mode.summary, 14) / 2.0f),
+                        (int)card.y + 60, 14, Fade(WHITE, 0.75f));
+
+                    DrawLineEx(
+                        (Vector2){ card.x + 24.0f, card.y + 88.0f },
+                        (Vector2){ card.x + card.width - 24.0f, card.y + 88.0f },
+                        1.0f, Fade(WHITE, 0.3f));
+
+                    // O detalhe nao cabe numa linha so na largura da carta:
+                    // quebra por palavra, medindo de verdade em vez de chutar
+                    // um numero de caracteres.
+                    const float textLimit = card.width - 32.0f;
+                    char line[96] = { 0 };
+                    int lineLength = 0;
+                    int lineY = (int)card.y + 104;
+
+                    for (int c = 0; ; c++) {
+                        const char letter = mode.detail[c];
+                        const bool endOfText = (letter == '\0');
+
+                        if (!endOfText && letter != ' ' &&
+                            lineLength < (int)sizeof(line) - 1) {
+                            line[lineLength++] = letter;
+                            line[lineLength] = '\0';
+                            continue;
+                        }
+
+                        // Chegou num espaco (ou no fim): testa se a palavra
+                        // seguinte ainda cabe nesta linha.
+                        //
+                        // A espiada so vale se AINDA HA texto: no fim da
+                        // string, olhar detail[c + 1] ja seria ler depois do
+                        // terminador.
+                        int wordLength = 0;
+
+                        if (!endOfText)
+                            while (mode.detail[c + 1 + wordLength] != '\0' &&
+                                   mode.detail[c + 1 + wordLength] != ' ')
+                                wordLength++;
+
+                        char candidate[96];
+                        TextCopy(candidate, line);
+
+                        if (!endOfText && wordLength > 0) {
+                            const int used = TextLength(candidate);
+
+                            if (used + 1 + wordLength < (int)sizeof(candidate)) {
+                                candidate[used] = ' ';
+                                for (int k = 0; k < wordLength; k++)
+                                    candidate[used + 1 + k] = mode.detail[c + 1 + k];
+                                candidate[used + 1 + wordLength] = '\0';
+                            }
+                        }
+
+                        const bool mustBreak =
+                            endOfText ||
+                            MeasureText(candidate, 14) > (int)textLimit;
+
+                        if (mustBreak) {
+                            DrawText(line, (int)card.x + 16, lineY, 14,
+                                Fade(WHITE, 0.85f));
+                            lineY += 20;
+                            lineLength = 0;
+                            line[0] = '\0';
+
+                            if (endOfText)
+                                break;
+                        } else if (lineLength > 0) {
+                            line[lineLength++] = ' ';
+                            line[lineLength] = '\0';
+                        }
+                    }
+                }
+
+                const bool backHovered =
+                    CheckCollisionPointRec(difficultyCursor, difficultyBackButton);
+
+                DrawRectangleRec(difficultyBackButton, backHovered ? BLUE : DARKBLUE);
+                DrawRectangleLinesEx(difficultyBackButton, 2.0f, WHITE);
+                DrawText("VOLTAR",
+                    (int)(difficultyBackButton.x + difficultyBackButton.width / 2.0f -
+                        MeasureText("VOLTAR", 20) / 2.0f),
+                    (int)difficultyBackButton.y + 14, 20, WHITE);
             } else if (GAME.gameState == INSTRUCTIONS) {
                 DrawTexturePro(
                     menuBackground,

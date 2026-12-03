@@ -28,6 +28,47 @@ const Upgrade UPGRADES[UPGRADE_COUNT] = {
     { "VAMPIRISMO",   "+2 de vida por inimigo morto",       5 },
     { "SMG",          "dispara 2x mais rapido, metade do dano", 1, UP_MULTISHOT },
     { "REGENERACAO",  "+0.5 de vida por segundo",           4 },
+    { "+ALCANCE",     "o tiro vai 25% mais longe",          4 },
+};
+
+// ---------------------------------------------------------------------------
+//  DIFICULDADE
+// ---------------------------------------------------------------------------
+// A ordem tem que bater com o enum Difficulty. O NORMAL e a linha neutra: todo
+// multiplicador dele e 1, de proposito. Assim o balanceamento continua morando
+// nos numeros base dos inimigos, e os outros dois modos sao so um desvio em
+// cima deles - mexeu no zumbi, os tres modos acompanham.
+const DifficultySettings DIFFICULTIES[DIFFICULTY_COUNT] = {
+    {
+        "FACIL",
+        "para aprender o jogo",
+        "inimigos com 30% menos vida e menos ouro por drop",
+        0.70f,   // vida
+        1.00f,   // velocidade
+        1.00f,   // animacao
+        1.00f,   // alcance de perseguicao
+        -1       // ouro: larga 1 a 2 em vez de 1 a 3
+    },
+    {
+        "NORMAL",
+        "o jogo como foi pensado",
+        "equilibrio padrao de vida, velocidade e ouro",
+        1.00f,
+        1.00f,
+        1.00f,
+        1.00f,
+        0
+    },
+    {
+        "DIFICIL",
+        "para quem ja conhece a run",
+        "inimigos com +40% de vida, mais rapidos e mais ouro",
+        1.40f,
+        1.15f,   // andar
+        0.85f,   // animacao mais curta: o golpe sai antes
+        1.30f,   // comecam a perseguir de fora da tela
+        +1       // ouro: larga 2 a 4
+    },
 };
 
 // ---------------------------------------------------------------------------
@@ -289,6 +330,10 @@ void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run) {
 
         case UP_REGEN:
             stats.healthRegen += healthRegenPerStack;
+            break;
+
+        case UP_RANGE:
+            stats.projectileRange *= projectileRangeGrowth;
             break;
 
         default:
