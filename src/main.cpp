@@ -1738,6 +1738,10 @@ int main() {
                 if (!skillTreeDidDrag) {
                     Vector2 mousePosition = GetMousePosition();
 
+                    // Marca se saiu compra neste clique, para gravar uma vez so
+                    // no fim do laco em vez de uma vez por ramo.
+                    bool boughtSomething = false;
+
                     for (int i = 0; i < 3; i++) {
                         Vector2 attackNode = skillTreeToScreen(attackNodes[i]);
                         Vector2 defenseNode = skillTreeToScreen(defenseNodes[i]);
@@ -1751,6 +1755,7 @@ int main() {
                             GAME.gold -= statusUpgradeCosts[i];
                             player.attackPower += attackPowerPerLevel;
                             player.attackLevel++;
+                            boughtSomething = true;
                         }
 
                         if (i == player.defenseLevel &&
@@ -1759,6 +1764,7 @@ int main() {
                             GAME.gold -= statusUpgradeCosts[i];
                             player.defense += defensePerLevel;
                             player.defenseLevel++;
+                            boughtSomething = true;
                         }
 
                         if (i == player.movementLevel &&
@@ -1768,6 +1774,7 @@ int main() {
                             player.speed += speedPerLevel;
                             player.body.speed = (float)player.speed;  // e o corpo que anda
                             player.movementLevel++;
+                            boughtSomething = true;
                         }
 
                         if (i == player.goldLevel &&
@@ -1779,8 +1786,15 @@ int main() {
                             if (i == 1 || i == 2) player.goldAmountLevel++;  // quantidade
 
                             player.goldLevel++;
+                            boughtSomething = true;
                         }
                     }
+
+                    // Grava na hora da compra. Sem isso o progresso so ia para o
+                    // disco no fechamento, e um crash levava junto todo o ouro
+                    // gasto. Compra e raro, entao escrever direto nao pesa.
+                    if (boughtSomething)
+                        saveGame();
                 }
                 skillTreeDragging = false;
             }
@@ -1799,11 +1813,13 @@ int main() {
             if (CheckCollisionPointRec(mousePosition, resumeButton)) {
                 GAME.gameState = PLAYING;
             } else if (CheckCollisionPointRec(mousePosition, restartButton)) {
+                saveGame();   // abandonar a run tambem a encerra: grava antes de zerar
                 startGame();
             } else if (CheckCollisionPointRec(mousePosition, menuButton)) {
                 StopMusicStream(gameMusic);
                 PlayMusicStream(menuMusic);
                 GAME.gameState = MENU;
+                saveGame();   // idem: sair para o menu encerra a run
             } else if (CheckCollisionPointRec(mousePosition, settingsButton)) {
                 settingsReturnState = PAUSED;
                 GAME.gameState = SETTINGS;
@@ -2046,14 +2062,6 @@ int main() {
                 GAME.gameState = settingsReturnState;
             }
         }
-
-        // (bloco antigo do F11 removido: quem alterna agora e a caixa seletora
-        //  da tela de configuracoes, logo acima do botao VOLTAR.)
-        // O SetWindowSize antes do toggle e o que deixa
-        // o resultado igual em qualquer maquina: sem ele o raylib tenta levar o
-        // monitor para um modo de video de 1280x720, e o que sai disso depende
-        // da placa. Com o tamanho do monitor setado antes, o GetScreenWidth()
-        // passa a devolver a resolucao real e o letterbox se ajusta sozinho.
 
         camera.target = player.body.position;
 
@@ -2334,8 +2342,10 @@ int main() {
                 // travado no ultimo frame: conta o tempo de leitura antes do menu
                 player.deathHoldTimer += realDeltaTime;
 
-                if (player.deathHoldTimer >= gameOverDelay)
+                if (player.deathHoldTimer >= gameOverDelay) {
                     GAME.gameState = GAME_OVER;
+                    saveGame();   // fim de run: o ouro juntado nela fica garantido
+                }
             }
         }
 
