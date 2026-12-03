@@ -18,11 +18,16 @@ mt19937 gen{};
 //-----------------------------------------------------------------------------------------
 // ENUMS
 enum PlayerSkin { KITSUNE, GANGSTER, SOLDIER};
-enum EnemyType { ZOMBIE, /* ORC, SKELETON */};
+enum EnemyType { ZOMBIE, WOLF, /* ORC, SKELETON */};
 enum PlayerAnimation { PLAYER_RUN, PLAYER_IDLE, PLAYER_ATTACK, PLAYER_DEAD};
 
 enum GameState { MENU, PLAYING, INVENTORY, MAP, STATUS_TREE, PAUSED, SETTINGS, PLAYER_DYING, GAME_OVER };
 enum EnemyState { ROAMING, SEARCHING, ATTACKING, IDLE, DYING};
+
+// Fases de uma investida. O zumbi so usa WINDUP (ele bate parado, o golpe sai
+// num frame fixo da animacao). O lobo usa as tres: derrapa freando, salta na
+// direcao travada, e fica um instante se recuperando.
+enum AttackPhase { ATTACK_WINDUP, ATTACK_LEAP, ATTACK_RECOVER};
 
 //------------------------------------------------------------------------------------------
 //------------------------------------------------------------------------------------------
@@ -55,17 +60,38 @@ struct Enemy {
     EnemyType type = ZOMBIE;
     EnemyState enemyState = ROAMING;
 
-    Entity body = {.speed = 2.0f};
+    Entity body;            // vida, velocidade e hitbox vem de getEnemyStats()
     int healthPoints = 50;
     int powerPoints = 5;
-    int attackRange = 5;
 
     bool facingLeft = false;
 
+    // Animacao de andar: agora e de CADA inimigo, e nao mais um contador unico
+    // compartilhado. Com dois tipos de planilha (10 frames no zumbi, 8 no lobo)
+    // um contador so estouraria o indice de um dos dois - e, de brinde, os
+    // inimigos deixam de andar todos em sincronia.
+    int walkFrame = 0;
+    float walkFrameTimer = 0.0f;
+
     float roamingMovementTimer = 0.0f;
     Vector2 roamingDirection = {0.0f, 0.0f};
+
+    // Destravamento: quando a perseguicao esbarra num obstaculo, o inimigo anda
+    // de lado por um instante em vez de ficar empurrando a arvore pra sempre.
+    bool movedThisFrame = false;      // o desenho usa isto para nao correr parado
+    float stuckTimer = 0.0f;          // ha quanto tempo esta sem sair do lugar
+    Vector2 detourDirection = {0.0f, 0.0f};
+    float detourTimer = 0.0f;
+
+    // investida
+    AttackPhase attackPhase = ATTACK_WINDUP;
     int attackFrame = 0;
     float attackFrameTimer = 0.0f;
+    float attackPhaseTimer = 0.0f;
+    Vector2 attackDirection = {0.0f, 0.0f};   // travada no inicio do salto
+    float attackSpeed = 0.0f;                 // px/s da derrapada e do salto
+    bool attackHasHit = false;                // um dano por investida, no maximo
+
     float idleTimer = 0.0f;
 
     // animação de morte (cada inimigo morre no seu proprio tempo,
@@ -74,6 +100,69 @@ struct Enemy {
     float deathFrameTimer = 0.0f;
     float deathHoldTimer = 0.0f;
 };
+
+// Perfil de cada tipo de inimigo: tudo que antes estava cravado no codigo do
+// zumbi mora aqui. Para criar o terceiro inimigo, basta mais um case.
+struct EnemyStats {
+    float speed;            // px por frame a 60fps (mesma unidade de antes)
+    int   maxHealth;
+    int   power;
+    float triggerRange;     // distancia em que ele decide partir pro ataque
+    float hitRange;         // alcance do golpe de quem bate parado
+    bool  leaps;            // true = ataque com derrapada + salto (lobo)
+    float windUpTime;       // duracao da derrapada antes do bote
+    float leapSpeed;        // px/s durante o salto
+    float leapTime;         // duracao do salto
+    float recoverTime;      // tempo parado depois da investida
+    int   leapStartFrame;   // frame da planilha em que o bote comeca
+    int   hitFrame;         // frame que da dano (so para quem nao salta)
+    float deathHoldTime;    // tempo caido no chao antes de sumir
+    Vector2 colliderSize;
+    Vector2 colliderOffset;
+};
+
+EnemyStats getEnemyStats(EnemyType type) {
+    switch (type) {
+        case WOLF:
+            return EnemyStats{
+                .speed = 3.5f,          // bem mais rapido que o zumbi
+                .maxHealth = 35,        // em compensacao, morre facil
+                .power = 8,
+                .triggerRange = 170.0f, // comeca a freada de longe
+                .hitRange = 34.0f,
+                .leaps = true,
+                .windUpTime = 0.35f,
+                .leapSpeed = 620.0f,
+                .leapTime = 0.30f,
+                .recoverTime = 0.45f,
+                .leapStartFrame = 6,
+                .hitFrame = 0,
+                .deathHoldTime = 0.6f,  // sem Dead.png: so o tempo do fade
+                .colliderSize = { 44.0f, 30.0f },
+                .colliderOffset = { 0.0f, 28.0f }
+            };
+
+        case ZOMBIE:
+        default:
+            return EnemyStats{
+                .speed = 2.0f,
+                .maxHealth = 50,
+                .power = 5,
+                .triggerRange = 15.0f,
+                .hitRange = 15.0f,
+                .leaps = false,
+                .windUpTime = 0.0f,
+                .leapSpeed = 0.0f,
+                .leapTime = 0.0f,
+                .recoverTime = 0.5f,
+                .leapStartFrame = 0,
+                .hitFrame = 2,
+                .deathHoldTime = 5.0f,
+                .colliderSize = { 20.0f, 50.0f },
+                .colliderOffset = { 0.0f, 25.0f }
+            };
+    }
+}
 
 // Ouro largado no chao por um inimigo morto. Fica parado ate o player chegar
 // perto; dentro do raio do imã ele e puxado e coletado ao encostar.
@@ -256,12 +345,25 @@ PlayerSprites kitsuneSprites;
 PlayerSprites gangsterSprites;
 PlayerSprites soldierSprites;
 
+// A contagem de frames agora vem junto da textura: cada planilha tem a sua, e
+// o desenho divide a largura do PNG por ela para achar o frame. Assim nenhum
+// numero de frame fica cravado no meio do codigo.
 struct EnemySprites {
+    Texture2D idle;
     Texture2D walk;
     Texture2D attack;
     Texture2D dead;
+
+    int idleFrames = 1;
+    int walkFrames = 1;
+    int attackFrames = 1;
+    int deathFrames = 1;
+
+    bool hasIdle = true;   // o zumbi nao tem Idle.png: usa o frame 0 do Walk
+    bool hasDead = true;   // o lobo ainda nao tem Dead.png: sai em fade
 };
 EnemySprites zombieSprites;
+EnemySprites wolfSprites;
 
 
 struct EffectsSprites {
@@ -370,10 +472,21 @@ void createEnemies(vector<Enemy> &enemies, int enemiesAmount){
     uniform_int_distribution<int> ranHeight(0, GAME.MAP_H * GAME.TILE - 40);
     uniform_int_distribution<int> ranWidth(0, GAME.MAP_W * GAME.TILE - 40);
 
+    uniform_int_distribution<int> ranType(0, 99);
+
     for(int i = 0; i < enemiesAmount; i++){
+        // Sorteia o tipo e aplica o perfil dele. 30% de lobos: eles sao bem
+        // mais perigosos que o zumbi, entao em maioria viram um massacre.
+        enemies[i].type = (ranType(gen) < 30) ? WOLF : ZOMBIE;
+
+        EnemyStats stats = getEnemyStats(enemies[i].type);
+        enemies[i].healthPoints = stats.maxHealth;
+        enemies[i].powerPoints  = stats.power;
+        enemies[i].body.speed   = stats.speed;
+
         // o collider vem antes da posicao porque o teste de parede usa ele
-        enemies[i].body.collider.offset = { 0, 25 };
-        enemies[i].body.collider.size   = { 20, 50 };
+        enemies[i].body.collider.offset = stats.colliderOffset;
+        enemies[i].body.collider.size   = stats.colliderSize;
 
         // Procura um lugar longe do player e fora de arvore/pedra/lago.
         // O limite de tentativas evita laco infinito se o mapa estiver cheio.
@@ -398,6 +511,7 @@ void createEnemies(vector<Enemy> &enemies, int enemiesAmount){
 // removidos do vetor durante a partida (a quantidade não é mais fixa).
 void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
     Enemy& enemy = enemies[enemyIndex];
+    enemy.movedThisFrame = false;
 
     // Lista de permissao: so anda quem esta ROAMING ou SEARCHING.
     // Assim, qualquer estado novo (DYING, etc.) ja nasce parado por padrao.
@@ -429,44 +543,79 @@ void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
         enemy.roamingMovementTimer -= deltaTime;
         direction = enemy.roamingDirection;
     } else if (enemy.enemyState == EnemyState::SEARCHING) {
-        direction = Vector2Subtract(player.body.position, enemy.body.position);
-    }
+        // Com um desvio em andamento ele anda de lado; senao, vai reto no player.
+        if (enemy.detourTimer > 0.0f) {
+            enemy.detourTimer -= deltaTime;
+            direction = enemy.detourDirection;
+        } else {
+            direction = Vector2Subtract(player.body.position, enemy.body.position);
+        }
 
-    if (direction.x < 0.0f)
-        enemy.facingLeft = true;
-    else if (direction.x > 0.0f)
-        enemy.facingLeft = false;
+        // Perseguindo, ele encara o PLAYER - e nao o rumo em que esta andando.
+        // Contornando uma arvore de lado, continua de olho em quem persegue.
+        if (player.body.position.x != enemy.body.position.x)
+            enemy.facingLeft = player.body.position.x < enemy.body.position.x;
+    }
 
     if (Vector2Length(direction) == 0.0f)
         return;
 
     direction = Vector2Normalize(direction);
 
-    Vector2 nextPosition = Vector2Add(
-        enemy.body.position,
-        Vector2Scale(direction, enemy.body.speed * 60.0f * deltaTime)
-    );
-
-    const float minimumDistance = 15.0f;
+    // ---- SEPARACAO: EMPURRAO, E NAO BLOQUEIO ----
+    // Antes, um colega perto demais fazia a funcao dar return e o inimigo
+    // simplesmente congelava. Pior: quando dois se travavam ao mesmo tempo,
+    // nenhum dos dois conseguia sair - A esperando B, B esperando A - e os dois
+    // ficavam parados para sempre. Agora a proximidade vira um vetor de
+    // repulsao somado ao rumo, entao eles se espremem e contornam em vez de parar.
+    const float minimumDistance = 30.0f;
+    Vector2 push = { 0.0f, 0.0f };
 
     for (int i = 0; i < (int)enemies.size(); i++) {
-        // o proprio inimigo e os que estao morrendo nao bloqueiam a passagem
+        // o proprio inimigo e os que estao morrendo nao empurram
         if (i == enemyIndex || enemies[i].enemyState == EnemyState::DYING)
             continue;
 
-        if (Vector2Distance(nextPosition, enemies[i].body.position) < minimumDistance) {
-            return;
-        }
+        Vector2 away = Vector2Subtract(enemy.body.position, enemies[i].body.position);
+        float gap = Vector2Length(away);
+
+        // quanto mais perto, mais forte o empurrao
+        if (gap > 0.01f && gap < minimumDistance)
+            push = Vector2Add(push, Vector2Scale(away, (minimumDistance - gap) / gap));
     }
 
-    Vector2 delta = Vector2Subtract(nextPosition, enemy.body.position);
+    if (Vector2Length(push) > 0.0f)
+        direction = Vector2Normalize(
+            Vector2Add(direction, Vector2Scale(Vector2Normalize(push), 0.8f)));
+
+    Vector2 delta = Vector2Scale(direction, enemy.body.speed * 60.0f * deltaTime);
     Vector2 moved = moveWithCollision(enemy.body.position, delta, enemy.body.collider);
 
-    // Bateu numa parede enquanto vagava sem rumo: sorteia outra direcao agora,
-    // em vez de ficar empurrando o obstaculo ate o timer de roaming acabar.
-    if (enemy.enemyState == EnemyState::ROAMING &&
-        moved.x == enemy.body.position.x && moved.y == enemy.body.position.y)
-        enemy.roamingMovementTimer = 0.0f;
+    bool blocked = (moved.x == enemy.body.position.x && moved.y == enemy.body.position.y);
+
+    if (blocked) {
+        enemy.stuckTimer += deltaTime;
+
+        if (enemy.enemyState == EnemyState::ROAMING) {
+            // Bateu numa parede vagando sem rumo: sorteia outra direcao agora,
+            // em vez de empurrar o obstaculo ate o timer de roaming acabar.
+            enemy.roamingMovementTimer = 0.0f;
+            enemy.stuckTimer = 0.0f;
+        } else if (enemy.stuckTimer >= 0.2f && enemy.detourTimer <= 0.0f) {
+            // Preso perseguindo. O rumo reto nao sai do lugar, entao ele sai
+            // PELO LADO por meio segundo para contornar. O lado e sorteado para
+            // que um bando inteiro travado na mesma arvore nao va todo junto.
+            uniform_int_distribution<int> coin(0, 1);
+            float side = coin(gen) ? 1.0f : -1.0f;
+
+            enemy.detourDirection = { -direction.y * side, direction.x * side };
+            enemy.detourTimer = 0.5f;
+            enemy.stuckTimer = 0.0f;
+        }
+    } else {
+        enemy.stuckTimer = 0.0f;
+        enemy.movedThisFrame = true;
+    }
 
     enemy.body.position = moved;
 }
@@ -555,10 +704,26 @@ void setPlayerAnimation(PlayerAnimation animation) {
 
 EnemySprites& getEnemySprites(EnemyType type) {
     switch (type) {
+        case WOLF:
+            return wolfSprites;
+
         case ZOMBIE:
         default:
             return zombieSprites;
     }
+}
+
+// A conta da defesa estava escrita dentro do ataque do zumbi. Com dois
+// inimigos batendo, virou funcao: um lugar so para mexer no balanceamento.
+void damagePlayer(int rawDamage) {
+    // A defesa corta uma PORCENTAGEM do dano, truncando para baixo (assim o
+    // upgrade nunca arredonda o dano pra cima) e nunca deixando o golpe valer
+    // menos que 1.
+    int damage = (int)(rawDamage * (1.0f - player.defense / 100.0f));
+    if (damage < 1)
+        damage = 1;
+
+    player.healthPoints -= damage;
 }
 
 // ---------------- CONFIGURACOES SALVAS EM DISCO ----------------
@@ -684,6 +849,26 @@ int main() {
     zombieSprites.dead =
         loadSprite("resources/sprites/enemy/zombie/Dead.png", WHITE);
 
+    zombieSprites.walkFrames   = 10;
+    zombieSprites.attackFrames = 4;
+    zombieSprites.deathFrames  = 5;
+    zombieSprites.hasIdle = false;   // parado = frame 0 do Walk, como antes
+    zombieSprites.hasDead = true;
+
+    // ---- LOBO ----
+    // LoadTexture direto (e nao loadSprite): as planilhas do lobo ja vem com
+    // fundo transparente. Passar por ImageColorReplace(WHITE, BLANK) aqui
+    // abriria buracos nos DENTES, que sao quase brancos.
+    wolfSprites.idle   = LoadTexture("resources/sprites/enemy/wolf/Idle.png");
+    wolfSprites.walk   = LoadTexture("resources/sprites/enemy/wolf/Run.png");
+    wolfSprites.attack = LoadTexture("resources/sprites/enemy/wolf/Attack.png");
+
+    wolfSprites.idleFrames   = 8;
+    wolfSprites.walkFrames   = 8;
+    wolfSprites.attackFrames = 10;
+    wolfSprites.hasIdle = true;
+    wolfSprites.hasDead = false;     // ainda nao existe Dead.png do lobo
+
     //
     //--------------------------------------------------------------------------------------
 
@@ -718,12 +903,10 @@ int main() {
     camera.zoom = 1.0f;
 
     float frameDuration = 0.1f;
-    int enemyCurrentFrame = 0;
-    float enemyFrameTimer = 0.0f;
 
-    const float attackDistance = 15.0f;
-    const int enemyDeathFrames = 5;         // Dead.png do zumbi: 640x128 = 5 frames de 128x128
-    const float enemyDeathHoldTime = 5.0f;  // tempo caido no ultimo frame antes de sumir
+    // attackDistance, enemyDeathFrames e enemyDeathHoldTime sairam daqui:
+    // viraram campos de EnemyStats / EnemySprites, porque cada inimigo tem os
+    // seus.
     const float playerDeathFrameDuration = 0.15f; // morte do player: mais lenta que os 0,1s do resto
     const float gameOverDelay = 2.0f;             // tempo travado no ultimo frame antes do menu
     const float slowMotionStart = 0.35f;          // velocidade do mundo no instante da morte
@@ -844,20 +1027,55 @@ int main() {
     auto drawEnemySprite = [&](int index) {
         Enemy& enemy = GAME.enemies[index];
         EnemySprites& sprites = getEnemySprites(enemy.type);
+        EnemyStats stats = getEnemyStats(enemy.type);
+
         Texture2D enemyTexture = sprites.walk;
-        int currentFrame = enemyCurrentFrame;
+        int currentFrame = enemy.walkFrame;
+        int frameCount = sprites.walkFrames;
+        Color tint = WHITE;
 
         if (enemy.enemyState == EnemyState::DYING) {
-            enemyTexture = sprites.dead;
-            currentFrame = enemy.deathFrame;
+            if (sprites.hasDead) {
+                enemyTexture = sprites.dead;
+                currentFrame = enemy.deathFrame;
+                frameCount = sprites.deathFrames;
+            } else {
+                // Sem planilha de morte: congela num frame parado e some em
+                // fade. Trocar por sprites.dead assim que o Dead.png existir.
+                enemyTexture = sprites.hasIdle ? sprites.idle : sprites.walk;
+                currentFrame = 0;
+                frameCount = sprites.hasIdle ? sprites.idleFrames : sprites.walkFrames;
+                tint = Fade(WHITE,
+                    1.0f - Clamp(enemy.deathHoldTimer / stats.deathHoldTime, 0.0f, 1.0f));
+            }
         } else if (enemy.enemyState == EnemyState::ATTACKING) {
             enemyTexture = sprites.attack;
             currentFrame = enemy.attackFrame;
-        } else if (enemy.enemyState == EnemyState::IDLE) {
-            currentFrame = 0;
+            frameCount = sprites.attackFrames;
+        } else if (enemy.enemyState == EnemyState::IDLE || !enemy.movedThisFrame) {
+            // Tambem cai aqui quem ESTA em ROAMING/SEARCHING mas nao saiu do
+            // lugar neste frame (espremido contra uma arvore, por exemplo).
+            // Sem isso ele corre parado, que foi o bug do lobo moonwalker.
+            if (sprites.hasIdle) {
+                enemyTexture = sprites.idle;
+                frameCount = sprites.idleFrames;
+                currentFrame = enemy.walkFrame % frameCount;
+            } else {
+                currentFrame = 0;   // zumbi parado: frame 0 do Walk
+            }
         }
 
-        Rectangle enemySource = { currentFrame * 128.0f, 0.0f, 128.0f, 128.0f };
+        // O tamanho do frame sai da propria planilha, em vez dos 128 cravados:
+        // se um sprite novo vier com outra resolucao, nada aqui muda.
+        float frameWidth = (float)enemyTexture.width / (float)frameCount;
+        float frameHeight = (float)enemyTexture.height;
+
+        if (currentFrame >= frameCount)   // rede de seguranca contra indice fora da planilha
+            currentFrame = frameCount - 1;
+
+        Rectangle enemySource = {
+            currentFrame * frameWidth, 0.0f, frameWidth, frameHeight
+        };
 
         if (enemy.facingLeft)
             enemySource.width = -enemySource.width;
@@ -870,7 +1088,7 @@ int main() {
         };
 
         DrawTexturePro(enemyTexture, enemySource, enemyDestination,
-            (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+            (Vector2){ 0.0f, 0.0f }, 0.0f, tint);
 
         if (GAME.debugModeON && enemy.enemyState != EnemyState::DYING)
             DrawRectangleLinesEx(getHitbox(enemy.body.position, enemy.body.collider),
@@ -1230,12 +1448,25 @@ int main() {
         if (GAME.gameState == PLAYING || GAME.gameState == PLAYER_DYING) {
             for (int i = 0; i < (int)GAME.enemies.size(); i++) {
                 Enemy& enemy = GAME.enemies[i];
+                const EnemySprites& sprites = getEnemySprites(enemy.type);
+                const EnemyStats stats = getEnemyStats(enemy.type);
+                const float enemyDeltaTime = getWorldDeltaTime();
+
+                // Animacao de andar, de cada inimigo e com a contagem de frames
+                // da planilha dele.
+                enemy.walkFrameTimer += enemyDeltaTime;
+                if (enemy.walkFrameTimer >= frameDuration) {
+                    enemy.walkFrameTimer = 0.0f;
+                    enemy.walkFrame = (enemy.walkFrame + 1) % sprites.walkFrames;
+                }
 
                 switch (enemy.enemyState) {
                     case EnemyState::DYING: {
                         // Toca a animacao de morte UMA vez e trava no ultimo frame;
                         // dali em diante so conta o tempo caido no chao.
-                        if (enemy.deathFrame < enemyDeathFrames - 1) {
+                        // Quem nao tem planilha de morte cai direto no else e
+                        // some em fade.
+                        if (sprites.hasDead && enemy.deathFrame < sprites.deathFrames - 1) {
                             enemy.deathFrameTimer += getWorldDeltaTime();
 
                             if (enemy.deathFrameTimer >= frameDuration) {
@@ -1249,40 +1480,130 @@ int main() {
                     }
 
                     case EnemyState::ATTACKING: {
-                        enemy.attackFrameTimer += getWorldDeltaTime();
+                        // ---- avanco da animacao de ataque ----
+                        // Na derrapada a animacao para no ultimo frame ANTES do
+                        // bote: o lobo fica agachado segurando a pose ate a hora
+                        // de saltar, em vez de gastar a animacao toda freando.
+                        int lastFrame = sprites.attackFrames - 1;
+                        if (stats.leaps && enemy.attackPhase == ATTACK_WINDUP)
+                            lastFrame = stats.leapStartFrame - 1;
 
+                        enemy.attackFrameTimer += enemyDeltaTime;
                         if (enemy.attackFrameTimer >= frameDuration) {
                             enemy.attackFrameTimer = 0.0f;
 
-                            if (enemy.attackFrame == 2 && GAME.gameState == PLAYING) {
-                                float distance = Vector2DistanceSqr(enemy.body.position, player.body.position);
-                                if (distance <= attackDistance * attackDistance) {
-                                    // A defesa corta uma PORCENTAGEM do dano, truncando para
-                                    // baixo (assim o upgrade nunca arredonda o dano pra cima)
-                                    // e nunca deixando o golpe valer menos que 1.
-                                    int damage = (int)(enemy.powerPoints *
-                                        (1.0f - player.defense / 100.0f));
-                                    if (damage < 1)
-                                        damage = 1;
+                            if (enemy.attackFrame < lastFrame)
+                                enemy.attackFrame++;
+                        }
 
-                                    player.healthPoints -= damage;
-                                }
+                        // ---- ATAQUE PARADO (zumbi) ----
+                        if (!stats.leaps) {
+                            if (enemy.attackFrame == stats.hitFrame &&
+                                !enemy.attackHasHit && GAME.gameState == PLAYING) {
+                                enemy.attackHasHit = true;
+
+                                float distance = Vector2DistanceSqr(
+                                    enemy.body.position, player.body.position);
+
+                                if (distance <= stats.hitRange * stats.hitRange)
+                                    damagePlayer(enemy.powerPoints);
                             }
 
-                            enemy.attackFrame++;
-
-                            
-                            if (enemy.attackFrame >= 4) {
+                            if (enemy.attackFrame >= sprites.attackFrames - 1) {
                                 enemy.attackFrame = 0;
+                                enemy.attackHasHit = false;
                                 enemy.enemyState = EnemyState::IDLE;
-                                enemy.idleTimer = 0.5f;
+                                enemy.idleTimer = stats.recoverTime;
+                            }
+                            break;
+                        }
+
+                        // ---- ATAQUE COM BOTE (lobo) ----
+                        enemy.attackPhaseTimer += enemyDeltaTime;
+
+                        switch (enemy.attackPhase) {
+                            case ATTACK_WINDUP: {
+                                // A DERRAPADA: ele chega correndo e a velocidade
+                                // cai ate zero sem mudar de direcao. E isso que
+                                // da a freada nas patas da frente - ele continua
+                                // deslizando pra frente enquanto ja esta agachando.
+                                float t = Clamp(
+                                    enemy.attackPhaseTimer / stats.windUpTime, 0.0f, 1.0f);
+                                float skidSpeed = enemy.attackSpeed * (1.0f - t);
+
+                                enemy.body.position = moveWithCollision(
+                                    enemy.body.position,
+                                    Vector2Scale(enemy.attackDirection, skidSpeed * enemyDeltaTime),
+                                    enemy.body.collider);
+
+                                // durante a freada ele ainda acompanha o player
+                                // com o olhar, mesmo ja derrapando
+                                enemy.facingLeft = player.body.position.x < enemy.body.position.x;
+
+                                if (enemy.attackPhaseTimer >= stats.windUpTime) {
+                                    enemy.attackPhase = ATTACK_LEAP;
+                                    enemy.attackPhaseTimer = 0.0f;
+                                    enemy.attackFrame = stats.leapStartFrame;
+                                    enemy.attackFrameTimer = 0.0f;
+                                    enemy.attackSpeed = stats.leapSpeed;
+                                    enemy.attackHasHit = false;
+
+                                    // A direcao do bote e TRAVADA aqui, e so
+                                    // aqui. Depois disso o lobo nao corrige mais
+                                    // a rota: e essa janela que deixa o player
+                                    // desviar, e e o que torna o ataque justo.
+                                    Vector2 toPlayer = Vector2Subtract(
+                                        player.body.position, enemy.body.position);
+
+                                    if (Vector2Length(toPlayer) > 0.0f)
+                                        enemy.attackDirection = Vector2Normalize(toPlayer);
+                                }
+                                break;
+                            }
+
+                            case ATTACK_LEAP: {
+                                enemy.body.position = moveWithCollision(
+                                    enemy.body.position,
+                                    Vector2Scale(enemy.attackDirection,
+                                        enemy.attackSpeed * enemyDeltaTime),
+                                    enemy.body.collider);
+
+                                // No bote o dano sai por CONTATO, nao por frame:
+                                // quem estiver no caminho leva, e so uma vez.
+                                if (!enemy.attackHasHit && GAME.gameState == PLAYING &&
+                                    CheckCollisionRecs(
+                                        getHitbox(enemy.body.position, enemy.body.collider),
+                                        getHitbox(player.body.position, player.body.collider))) {
+                                    enemy.attackHasHit = true;
+                                    damagePlayer(enemy.powerPoints);
+                                }
+
+                                if (enemy.attackPhaseTimer >= stats.leapTime) {
+                                    enemy.attackPhase = ATTACK_RECOVER;
+                                    enemy.attackPhaseTimer = 0.0f;
+                                }
+                                break;
+                            }
+
+                            case ATTACK_RECOVER: {
+                                // parado de propal: e a janela em que o player
+                                // consegue revidar depois de desviar
+                                if (enemy.attackPhaseTimer >= stats.recoverTime) {
+                                    enemy.enemyState = EnemyState::SEARCHING;
+                                    enemy.attackPhase = ATTACK_WINDUP;
+                                    enemy.attackFrame = 0;
+                                    enemy.attackFrameTimer = 0.0f;
+                                    enemy.attackPhaseTimer = 0.0f;
+                                    enemy.attackHasHit = false;
+                                }
+                                break;
                             }
                         }
                         break;
                     }
 
                     case EnemyState::IDLE: {
-                        enemy.idleTimer -= getWorldDeltaTime();
+                        enemy.idleTimer -= enemyDeltaTime;
 
                         if (enemy.idleTimer <= 0.0f)
                             enemy.enemyState = EnemyState::SEARCHING;
@@ -1296,10 +1617,23 @@ int main() {
                         float distance = Vector2DistanceSqr(enemy.body.position, player.body.position);
 
                         // e portanto é importante lembrar de calcular o quadrado da distância que se deseja comparar:
-                        if (distance <= attackDistance * attackDistance) {
+                        if (distance <= stats.triggerRange * stats.triggerRange) {
                             enemy.enemyState = EnemyState::ATTACKING;
+                            enemy.attackPhase = ATTACK_WINDUP;
                             enemy.attackFrame = 0;
                             enemy.attackFrameTimer = 0.0f;
+                            enemy.attackPhaseTimer = 0.0f;
+                            enemy.attackHasHit = false;
+
+                            // Guarda a direcao e a velocidade com que ele vinha
+                            // correndo: e ela que vai decaindo na derrapada.
+                            Vector2 toPlayer = Vector2Subtract(
+                                player.body.position, enemy.body.position);
+
+                            enemy.attackDirection = Vector2Length(toPlayer) > 0.0f
+                                ? Vector2Normalize(toPlayer)
+                                : Vector2{ 1.0f, 0.0f };
+                            enemy.attackSpeed = stats.speed * 60.0f;   // px/s da corrida
                         } else if (CheckCollisionPointRec(enemy.body.position, visibleWorld)) {
                             enemy.enemyState = EnemyState::SEARCHING;
                         } else {
@@ -1475,7 +1809,7 @@ int main() {
                 }
 
                 if (enemy.enemyState == EnemyState::DYING &&
-                    enemy.deathHoldTimer >= enemyDeathHoldTime) {
+                    enemy.deathHoldTimer >= getEnemyStats(enemy.type).deathHoldTime) {
                     GAME.enemies.erase(GAME.enemies.begin() + i);
                 }
             }
@@ -1523,11 +1857,6 @@ int main() {
                 }
             }
 
-            enemyFrameTimer += getWorldDeltaTime();
-            if (enemyFrameTimer >= frameDuration) {
-                enemyFrameTimer = 0.0f;
-                enemyCurrentFrame = (enemyCurrentFrame + 1) % 10;
-            }
         }
 
         //----------------------------------------------------------------------------------
@@ -2039,6 +2368,10 @@ int main() {
     UnloadTexture(zombieSprites.walk);
     UnloadTexture(zombieSprites.attack);
     UnloadTexture(zombieSprites.dead);
+
+    UnloadTexture(wolfSprites.idle);
+    UnloadTexture(wolfSprites.walk);
+    UnloadTexture(wolfSprites.attack);
 
     UnloadTexture(effectsSprites.coin);
 
