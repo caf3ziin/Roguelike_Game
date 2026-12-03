@@ -396,6 +396,21 @@ void drawDefenseStatusNode(Vector2 center, float radius, bool purchased, bool av
     );
 }
 
+void drawImageStatusNode(Vector2 center, float radius, bool purchased, bool available, int cost, Texture2D icon) {
+    drawStatusNode(center, radius, purchased, available, cost, -1);
+
+    float iconSize = radius * 1.55f;
+
+    DrawTexturePro(
+        icon,
+        (Rectangle){ 0, 0, (float)icon.width, (float)icon.height },
+        (Rectangle){ center.x - iconSize / 2.0f, center.y - iconSize / 2.0f, iconSize, iconSize },
+        (Vector2){ 0, 0 },
+        0.0f,
+        purchased || available ? WHITE : GRAY
+    );
+}
+
 struct PlayerSprites {
     Texture2D idle;
     Texture2D run;
@@ -1247,6 +1262,9 @@ int main() {
     Texture2D skillTreeBackground = LoadTexture("resources/backgrounds/skillTreeBackground.png");
     Texture2D defenseStatsIcon = LoadTexture("resources/statusImages/defenseStats.png");
     Texture2D skullIcon = LoadTexture("resources/statusImages/skull.png");
+    Texture2D attackStatsIcon = LoadTexture("resources/statusImages/attackStats.png");
+    Texture2D speedStatsIcon = LoadTexture("resources/statusImages/speedStats.png");
+    Texture2D luckStatsIcon = LoadTexture("resources/statusImages/luckStats.png");
     propSprites.bush = LoadTexture("resources/sprites/props/bush.png");
     propSprites.rock = LoadTexture("resources/sprites/props/rock.png");
     propSprites.tree1 = LoadTexture("resources/sprites/props/tree1.png");
@@ -3257,24 +3275,29 @@ int main() {
                 DrawCircleLines((int)screenCenter.x, (int)screenCenter.y, 34.0f, WHITE);
 
                 for (int i = 0; i < 3; i++) {
-                    drawStatusNode(skillTreeToScreen(attackNodes[i]), statusNodeRadius * skillTreeZoom,
+                    // ATAQUE
+                    drawImageStatusNode(skillTreeToScreen(attackNodes[i]), statusNodeRadius * skillTreeZoom,
                         i < player.attackLevel,
                         i == player.attackLevel && GAME.gold >= statusUpgradeCosts[i],
-                        statusUpgradeCosts[i], 0);
+                        statusUpgradeCosts[i], attackStatsIcon);
+
+                    // DEFESA
                     drawDefenseStatusNode(skillTreeToScreen(defenseNodes[i]), statusNodeRadius * skillTreeZoom,
                         i < player.defenseLevel,
                         i == player.defenseLevel && GAME.gold >= statusUpgradeCosts[i],
                         statusUpgradeCosts[i], defenseStatsIcon);
-                    drawStatusNode(skillTreeToScreen(movementNodes[i]), statusNodeRadius * skillTreeZoom,
+
+                    // VELOCIDADE
+                    drawImageStatusNode(skillTreeToScreen(movementNodes[i]), statusNodeRadius * skillTreeZoom,
                         i < player.movementLevel,
                         i == player.movementLevel && GAME.gold >= statusUpgradeCosts[i],
-                        statusUpgradeCosts[i], 2);
+                        statusUpgradeCosts[i], speedStatsIcon);
                     drawStatusNode(skillTreeToScreen(weaponsNodes[i]), statusNodeRadius * skillTreeZoom,
                         false, false, statusUpgradeCosts[i], 0);
-                    drawStatusNode(skillTreeToScreen(goldNodes[i]), statusNodeRadius * skillTreeZoom,
+                    drawImageStatusNode(skillTreeToScreen(goldNodes[i]), statusNodeRadius * skillTreeZoom,
                         i < player.goldLevel,
                         i == player.goldLevel && GAME.gold >= goldUpgradeCosts[i],
-                        goldUpgradeCosts[i], 3);
+                        goldUpgradeCosts[i], luckStatsIcon);
                 }
 
                 // ---------------- TOOLTIP DO NO SOB O CURSOR ----------------
@@ -4109,6 +4132,9 @@ int main() {
     UnloadTexture(menuBackground);
     UnloadTexture(skillTreeBackground);
     UnloadTexture(defenseStatsIcon);
+    UnloadTexture(attackStatsIcon);
+    UnloadTexture(speedStatsIcon);
+    UnloadTexture(luckStatsIcon);
     UnloadTexture(skullIcon);
 
     UnloadTexture(kitsuneSprites.idle);
