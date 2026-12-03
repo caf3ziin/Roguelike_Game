@@ -233,7 +233,10 @@ struct GameStructure {
     Vector2 axeSwingDirection = { 1.0f, 0.0f };
     int gold = 0;        // ouro total, gasto na arvore de status
     int runGold = 0;     // ouro coletado so nesta run (para a tela de game over)
-    int normalZombiesKilled = 0;
+    // Mortes de inimigos NORMAIS (zumbi, lobo e o que vier). Chefe nao entra:
+    // ele e consequencia da progressao, nao combustivel dela. Este numero move
+    // a dificuldade da run E os gatilhos de minotauro, e e o que o HUD mostra.
+    int normalEnemiesKilled = 0;
     int bossesSpawned = 0;
 
     // Experiencia, nivel e melhorias da partida atual. Tudo em runProgression.h:
@@ -696,13 +699,15 @@ void damagePlayer(int rawDamage) {
 }
 
 // Gera os inimigos na volta do personagem.
-// 30% de lobos: eles sao bem mais perigosos que o zumbi, e em maioria viram
-// um massacre.
+// A fatia de lobo sai da MESMA curva do respawn. Como ela devolve zero antes
+// da trava, e o contador de mortes acabou de ser zerado, a run sempre comeca
+// so com zumbi - sem precisar de nenhum caso especial aqui.
 void createEnemies(vector<Enemy> &enemies, int enemiesAmount){
-    uniform_int_distribution<int> ranType(0, 99);
+    const float wolfChance = wolfSpawnChance(GAME.normalEnemiesKilled);
+    uniform_real_distribution<float> ranWolf(0.0f, 1.0f);
 
     for (int i = 0; i < enemiesAmount; i++)
-        enemies.push_back(createEnemy(ranType(gen) < 30 ? WOLF : ZOMBIE));
+        enemies.push_back(createEnemy(ranWolf(gen) < wolfChance ? WOLF : ZOMBIE));
 }
 
 void spawnEnemy(vector<Enemy>& enemies, EnemyType type) {
@@ -1414,7 +1419,7 @@ int main() {
         { nullptr, "Lobos derrapam antes de saltar. Essa freada e o" },
         { nullptr, "aviso: use o dash para atravessar o bote." },
         { nullptr, "" },
-        { nullptr, "A cada 100 zumbis mortos nasce um minotauro." },
+        { nullptr, "A cada 100 inimigos mortos nasce um minotauro." },
         { nullptr, "O primeiro deles larga o machado." }
     };
 
@@ -1729,7 +1734,7 @@ int main() {
         GAME.axeSwingTimer = 0.0f;
         GAME.axeSwingDirection = { 1.0f, 0.0f };
         GAME.runGold = 0;
-        GAME.normalZombiesKilled = 0;
+        GAME.normalEnemiesKilled = 0;
         GAME.bossesSpawned = 0;
 
         // ---------------- RESET DA PROGRESSAO DA RUN ----------------
@@ -1753,6 +1758,7 @@ int main() {
         player.dashDamage       = playerDefaults.dashDamage;
         player.lifeSteal        = playerDefaults.lifeSteal;
         player.magnetScale      = playerDefaults.magnetScale;
+        player.damageScale      = playerDefaults.damageScale;
 
         // Depois do reset acima, senao a vida cheia seria a da run passada.
         player.healthPoints = player.maxHealthPoints;
@@ -2145,7 +2151,9 @@ int main() {
                 movement = Vector2Normalize(movement);
 
             // ---------------- DISPARO DO DASH ----------------
-            if ((IsKeyPressed(KEY_SPACE)) &&
+            // Duas teclas para o mesmo dash: quem joga com a mao esquerda no
+            // WASD costuma achar o shift mais natural que o espaco.
+            if ((IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_LEFT_SHIFT)) &&
                 player.dashTimer <= 0.0f && player.dashCooldownTimer <= 0.0f) {
 
                 // Com WASD, vai no rumo do WASD. Parado, vai para o lado em
@@ -2711,7 +2719,13 @@ int main() {
                         p.body.speed    = 10.0f;
                         p.direction     = Vector2Rotate(shotDirection,
                             (firstShotAngle + shotSpreadStep * shot) * DEG2RAD);
-                        p.damage        = player.attackPower;   // upgrade de ataque entra aqui
+                        // O damageScale e o corte do SMG. Fica aqui, e nao no
+                        // attackPower, para as melhorias de dano continuarem
+                        // somando no valor cheio. Minimo 1: nunca vira tiro de
+                        // dano zero por arredondamento.
+                        p.damage        = (int)(player.attackPower * player.damageScale);
+                        if (p.damage < 1)
+                            p.damage = 1;
                         // life ja era o contador de quantos inimigos a bala
                         // aguenta antes de sumir: o perfurante so soma nele.
                         p.life          = 1 + player.projectilePierce;
@@ -2862,7 +2876,7 @@ int main() {
                     GAME.afterimages.erase(GAME.afterimages.begin() + i);
             }
 
-            int normalZombiesKilledThisFrame = 0;
+            int normalEnemiesKilledThisFrame = 0;
 
             // Inimigo sem vida entra em DYING (perde a hitbox e para de agir);
             // so sai do vetor depois da animacao + o tempo caido no chao.
@@ -2879,8 +2893,14 @@ int main() {
                     enemy.deathHoldTimer = 0.0f;
                     enemy.body.collider.size = { 0.0f, 0.0f };   // sem hitbox a partir daqui
 
-                    if (enemy.type == ZOMBIE)
-                        normalZombiesKilledThisFrame++;
+                    // Todo inimigo normal conta; so o chefe fica de fora.
+                    const bool killedBoss =
+                        enemy.type == MINOTAUR_1 ||
+                        enemy.type == MINOTAUR_2 ||
+                        enemy.type == MINOTAUR_3;
+
+                    if (!killedBoss)
+                        normalEnemiesKilledThisFrame++;
 
                     // So o PRIMEIRO minotauro larga o machado. Antes era um
                     // "else" solto, que pegava tudo que nao fosse zumbi - e com
@@ -2935,17 +2955,23 @@ int main() {
                 }
             }
 
-            for (int i = 0; i < normalZombiesKilledThisFrame; i++) {
-                GAME.normalZombiesKilled++;
+            for (int i = 0; i < normalEnemiesKilledThisFrame; i++) {
+                GAME.normalEnemiesKilled++;
 
                 if (GAME.bossesSpawned < 3 &&
-                    GAME.normalZombiesKilled == (GAME.bossesSpawned + 1) * 100) {
+                    GAME.normalEnemiesKilled == (GAME.bossesSpawned + 1) * 100) {
                     EnemyType bossType = (EnemyType)(MINOTAUR_1 + GAME.bossesSpawned);
                     spawnEnemy(GAME.enemies, bossType);
                     GAME.bossesSpawned++;
                 } else {
-                    for(int i = 0; i < 3; i++){
-                        spawnEnemy(GAME.enemies, ZOMBIE);
+                    // A fatia de lobo cresce com as mortes: zero no comeco da
+                    // run, e cada vez maior conforme ela se estende.
+                    const float wolfChance = wolfSpawnChance(GAME.normalEnemiesKilled);
+                    uniform_real_distribution<float> ranWolf(0.0f, 1.0f);
+
+                    for (int spawn = 0; spawn < 3; spawn++) {
+                        spawnEnemy(GAME.enemies,
+                            ranWolf(gen) < wolfChance ? WOLF : ZOMBIE);
                     }
                 }
             }
@@ -4025,7 +4051,7 @@ int main() {
                     0.0f,
                     WHITE
                 );
-                DrawText(TextFormat("%d", GAME.normalZombiesKilled), GAME.screen.Width - 65, 20, 24, WHITE);
+                DrawText(TextFormat("%d", GAME.normalEnemiesKilled), GAME.screen.Width - 65, 20, 24, WHITE);
 
                 DrawTexturePro(
                     effectsSprites.coin,

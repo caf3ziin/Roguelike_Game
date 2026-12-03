@@ -22,10 +22,11 @@ const Upgrade UPGRADES[UPGRADE_COUNT] = {
     { "+FOLEGO",      "-0.6s no cooldown do dash",          5 },
     { "COBICA",       "+40% no raio de coleta",             4 },
     { "CURATIVO",     "recupera 40 de vida",                0 },
-    { "ESCOPETA",     "+1 projetil por disparo",            4 },
+    { "ESCOPETA",     "+1 projetil por disparo",            4, UP_SMG },
     { "PERFURANTE",   "a bala atravessa +1 inimigo",        4 },
     { "INVESTIDA",    "o dash fere quem for atravessado",   3 },
     { "VAMPIRISMO",   "+2 de vida por inimigo morto",       5 },
+    { "SMG",          "dispara 2x mais rapido, metade do dano", 1, UP_MULTISHOT },
 };
 
 // ---------------------------------------------------------------------------
@@ -43,6 +44,21 @@ XpReward getEnemyXpReward(EnemyType type) {
         case ZOMBIE:
         default:         return {   3,   6 };
     }
+}
+
+// ---------------------------------------------------------------------------
+//  PROGRESSAO DE DIFICULDADE
+// ---------------------------------------------------------------------------
+float wolfSpawnChance(int enemiesKilled) {
+    if (enemiesKilled < wolfUnlockKills)
+        return 0.0f;   // inicio da run: so zumbi
+
+    const float span = (float)(wolfRampKills - wolfUnlockKills);
+    const float progress = span > 0.0f
+        ? Clamp((float)(enemiesKilled - wolfUnlockKills) / span, 0.0f, 1.0f)
+        : 1.0f;
+
+    return wolfChanceAtUnlock + (wolfChanceMax - wolfChanceAtUnlock) * progress;
 }
 
 int xpToNextLevel(int level) {
@@ -117,6 +133,12 @@ int grantXp(RunProgress& run, int amount) {
 
 bool isUpgradeAvailable(int id, const PlayerRunStats& stats, const RunProgress& run) {
     if (UPGRADES[id].maxTimes > 0 && run.upgradeTaken[id] >= UPGRADES[id].maxTimes)
+        return false;
+
+    // Escolha que fecha porta: pegou a rival, esta some do sorteio pelo resto
+    // da run (SMG x ESCOPETA, por exemplo).
+    const int rival = UPGRADES[id].excludes;
+    if (rival >= 0 && run.upgradeTaken[rival] > 0)
         return false;
 
     if (id == UP_HEAL)
@@ -210,6 +232,13 @@ void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run) {
 
         case UP_LIFESTEAL:
             stats.lifeSteal += 2;
+            break;
+
+        case UP_SMG:
+            // Metade do intervalo = dobro da cadencia. O piso vale aqui
+            // tambem, para o SMG nao furar o teto pratico de tiros por segundo.
+            stats.attackDelay = fmaxf(attackDelayFloor, stats.attackDelay * 0.5f);
+            stats.damageScale *= 0.5f;
             break;
 
         default:

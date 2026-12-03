@@ -34,6 +34,7 @@ enum UpgradeId {
     UP_DAMAGE, UP_MAX_HEALTH, UP_DEFENSE, UP_SPEED,
     UP_FIRE_RATE, UP_DASH_COOLDOWN, UP_MAGNET, UP_HEAL,
     UP_MULTISHOT, UP_PIERCE, UP_DASH_DAMAGE, UP_LIFESTEAL,
+    UP_SMG,
     UPGRADE_COUNT
 };
 
@@ -53,6 +54,11 @@ struct Upgrade {
     const char* name;
     const char* description;
     int maxTimes;   // 0 = sem limite
+
+    // Melhoria que esta trava: pegando uma, a outra some do sorteio pelo resto
+    // da run. -1 = nao trava nada. Para valer dos dois lados, as duas linhas
+    // precisam apontar uma para a outra.
+    int excludes = -1;
 };
 
 // ---------------------------------------------------------------------------
@@ -79,6 +85,12 @@ struct PlayerRunStats {
     int dashDamage = 0;          // dano ao atravessar um inimigo dashando (0 = desligado)
     int lifeSteal = 0;           // vida recuperada por inimigo morto
     float magnetScale = 1.0f;    // multiplicador do raio do ima de coleta
+
+    // Multiplicador do dano de CADA projetil, aplicado na hora do disparo.
+    // Fica separado do attackPower de proposito: assim as melhorias de dano
+    // continuam somando no valor cheio e o corte do SMG vale sempre metade,
+    // em vez de cortar a base e distorcer tudo que vier depois.
+    float damageScale = 1.0f;
 };
 
 // ---------------------------------------------------------------------------
@@ -139,6 +151,15 @@ inline constexpr float xpOrbSize          = 7.0f;   // PLACEHOLDER: lado do quad
 inline constexpr int xpOrbsPerDropCap = 12;
 inline constexpr int xpOrbsActiveCap  = 400;
 
+// ---- PROGRESSAO DE DIFICULDADE ----
+// O lobo e bem mais perigoso que o zumbi, entao a run comeca sem nenhum. Ele
+// so entra depois de wolfUnlockKills mortes, e com uma fatia pequena que vai
+// crescendo ate o teto em wolfRampKills.
+inline constexpr int   wolfUnlockKills     = 50;
+inline constexpr int   wolfRampKills       = 250;
+inline constexpr float wolfChanceAtUnlock  = 0.10f;
+inline constexpr float wolfChanceMax       = 0.45f;
+
 inline constexpr float levelUpFrameDuration = 0.07f;   // 8 frames em ~0,56s
 inline constexpr float levelUpEffectSize    = 128.0f;  // 32px da planilha no tamanho do player
 
@@ -148,6 +169,11 @@ extern const Upgrade UPGRADES[UPGRADE_COUNT];
 // ---------------------------------------------------------------------------
 //  FUNCOES
 // ---------------------------------------------------------------------------
+
+// Fatia dos inimigos novos que nasce lobo, conforme a run avanca. Devolve 0
+// antes da trava, entao o inicio da run sai so com zumbi sem nenhum caso
+// especial: a mesma funcao serve para o spawn inicial e para o respawn.
+float wolfSpawnChance(int enemiesKilled);
 
 // Quanto xp este tipo de inimigo larga (faixa sorteavel).
 XpReward getEnemyXpReward(EnemyType type);
