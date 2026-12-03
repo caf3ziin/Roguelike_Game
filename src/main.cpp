@@ -21,7 +21,7 @@ enum PlayerSkin { KITSUNE, GANGSTER, SOLDIER};
 enum EnemyType { ZOMBIE, WOLF, /* ORC, SKELETON */};
 enum PlayerAnimation { PLAYER_RUN, PLAYER_IDLE, PLAYER_ATTACK, PLAYER_DEAD};
 
-enum GameState { MENU, PLAYING, INVENTORY, MAP, STATUS_TREE, PAUSED, SETTINGS, PLAYER_DYING, GAME_OVER };
+enum GameState { MENU, PLAYING, INVENTORY, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, PLAYER_DYING, GAME_OVER };
 enum EnemyState { ROAMING, SEARCHING, ATTACKING, IDLE, DYING};
 
 // Fases de uma investida. O zumbi so usa WINDUP (ele bate parado, o golpe sai
@@ -176,6 +176,37 @@ struct GoldDrop {
     float frameTimer = 0.0f;
 };
 
+// Faisca de impacto. E so visual: nasce onde um tiro acerta, toca a animacao
+// uma vez e some. Nao tem hitbox, nao causa dano e nada no jogo depende dela.
+struct Impact {
+    Vector2 position = { 0, 0 };
+    float rotation = 0.0f;    // alinha a faisca com a direcao do tiro
+    int currentFrame = 0;
+    float frameTimer = 0.0f;
+};
+
+// Rastro de vento do dash: nasce no ponto de SAIDA, girado para o rumo do dash.
+struct DashTrail {
+    Vector2 position = { 0, 0 };
+    float rotation = 0.0f;
+    bool flipped = false;     // dash para a esquerda: espelha o sprite
+    int currentFrame = 0;
+    float frameTimer = 0.0f;
+};
+
+// Silhueta deixada para tras durante o dash. Guarda uma FOTOGRAFIA do player
+// naquele instante (textura, frame, lado), porque o player continua se mexendo
+// e trocando de frame enquanto a silhueta desvanece parada no lugar.
+struct Afterimage {
+    Vector2 position = { 0, 0 };
+    Texture2D texture = { 0 };
+    int frame = 0;
+    bool facingLeft = false;
+    Vector2 spriteOffset = { 0, 0 };
+    float life = 0.0f;        // conta para baixo ate sumir
+    float maxLife = 0.25f;
+};
+
 // ESTRUTURA DE CONFIGURAÇÕES GERAIS DO JOGO
 struct GameStructure {
     GameState gameState = MENU;      // variável que guarda o estado do jogo para recursos de menu e mapa
@@ -207,6 +238,9 @@ struct GameStructure {
     vector<Projectile> projectiles;
     vector<Enemy> enemies;
     vector<GoldDrop> goldDrops;
+    vector<Impact> impacts;
+    vector<DashTrail> dashTrails;
+    vector<Afterimage> afterimages;
     int gold = 0;        // ouro total, gasto na arvore de status
     int runGold = 0;     // ouro coletado so nesta run (para a tela de game over)
 
@@ -222,6 +256,19 @@ GameStructure GAME;
 // camera lenta (a animacao de morte do player, os timers do game over) continua
 // usando GetFrameTime() direto.
 float getWorldDeltaTime() { return GetFrameTime() * GAME.worldTimeScale; }
+
+// Cria uma faisca no ponto de impacto, virada para a direcao do tiro.
+// Fica aqui, solta, de proposito: qualquer coisa que acerte algo mais tarde
+// (bala inimiga, explosao, golpe corpo a corpo) chama esta mesma funcao.
+void spawnImpact(Vector2 position, Vector2 direction) {
+    Impact impact;
+    impact.position = position;
+
+    if (Vector2Length(direction) > 0.0f)
+        impact.rotation = atan2f(direction.y, direction.x) * RAD2DEG;
+
+    GAME.impacts.push_back(impact);
+}
 
 
 // struct de cada jogador
@@ -242,6 +289,32 @@ struct Players {
     // ramo de armas da arvore vai mexer no attackDelay.
     float attackDelay = 0.25f;   // segundos entre um tiro e outro
     float attackTimer = 0.0f;    // tempo que falta para poder atirar de novo
+
+    // ---- DASH ----
+    // Status de personagem, como o attackDelay: o ramo de movimento da arvore
+    // pode mexer na distancia ou no cooldown mais pra frente.
+    float dashDistance = 160.0f;   // o quao longe o dash leva, em pixels
+    float dashDuration = 0.12f;    // tempo do deslize (curto: e pra ser um borrao)
+    float dashCooldown = 5.0f;     // espera entre um dash e o proximo
+
+    float dashTimer = 0.0f;        // tempo que falta do deslize atual (0 = nao esta dashando)
+    float dashCooldownTimer = 0.0f;
+    Vector2 dashDirection = { 0, 0 };
+    float afterimageDistance = 0.0f;   // pixels desde a ultima silhueta solta
+    float dashBarFade = 0.0f;          // opacidade da barrinha (some sozinha quando enche)
+
+    // Invulnerabilidade. Ligada pelo dash, mas e um conceito separado de
+    // proposito: qualquer coisa futura (pocao, escudo) liga o mesmo timer.
+    float invulnerableTimer = 0.0f;
+
+    // Tempo imune depois de levar um golpe. Separado do dash porque sao dois
+    // ajustes de balanceamento diferentes.
+    float hitInvulnerability = 0.8f;
+
+    // So o VISUAL do dano. Anda junto com o invulnerableTimer quando a
+    // invulnerabilidade veio de um golpe, e fica zerado quando ela veio do
+    // dash - e assim o desenho sabe se pisca em vermelho ou em branco.
+    float hitFlashTimer = 0.0f;
 
     // ramo do ouro: ainda sem nos na arvore, mas as formulas de drop ja leem daqui
     int goldLevel = 0;         // quantos nos do ramo do ouro ja foram comprados
@@ -368,6 +441,12 @@ EnemySprites wolfSprites;
 
 struct EffectsSprites {
     Texture2D coin;
+
+    Texture2D hitSpark;
+    int hitSparkFrames = 4;   // hit_spark_burst.png: 64x16 = 4 frames de 16x16
+
+    Texture2D dashTrail;
+    int dashTrailFrames = 8;  // player_dash.png: 1024x128 = 8 frames de 128x128
 };
 EffectsSprites effectsSprites;
 
@@ -716,6 +795,11 @@ EnemySprites& getEnemySprites(EnemyType type) {
 // A conta da defesa estava escrita dentro do ataque do zumbi. Com dois
 // inimigos batendo, virou funcao: um lugar so para mexer no balanceamento.
 void damagePlayer(int rawDamage) {
+    // Porta unica do dano no player: o dash so precisa ligar o timer, e tudo
+    // que machuca passa por aqui e e barrado de graca.
+    if (player.invulnerableTimer > 0.0f)
+        return;
+
     // A defesa corta uma PORCENTAGEM do dano, truncando para baixo (assim o
     // upgrade nunca arredonda o dano pra cima) e nunca deixando o golpe valer
     // menos que 1.
@@ -724,6 +808,11 @@ void damagePlayer(int rawDamage) {
         damage = 1;
 
     player.healthPoints -= damage;
+
+    // Carencia depois do golpe: cercado por tres inimigos voce leva UM golpe e
+    // tem tempo de sair, em vez dos tres quase ao mesmo tempo.
+    player.invulnerableTimer = player.hitInvulnerability;
+    player.hitFlashTimer = player.hitInvulnerability;
 }
 
 // ---------------- CONFIGURACOES SALVAS EM DISCO ----------------
@@ -884,6 +973,13 @@ int main() {
     propSprites.tree2 = LoadTexture("resources/sprites/props/tree2.png");
     effectsSprites.coin = LoadTexture("resources/sprites/effects/coin_shine.png");
 
+    // LoadTexture direto: o PNG ja vem com transparencia, e passar pelo
+    // loadSprite comeria o miolo branco da faisca.
+    effectsSprites.hitSpark = LoadTexture("resources/sprites/effects/hit_spark_burst.png");
+    SetTextureFilter(effectsSprites.hitSpark, TEXTURE_FILTER_POINT);   // 16px esticado: sem borrar
+
+    effectsSprites.dashTrail = LoadTexture("resources/sprites/effects/player_dash.png");
+
     // Entrega as texturas ao worldGeneration. Precisa vir antes de gerar o
     // mundo: o tamanho de cada prop sai da proporcao do sprite.
     setPropSprites(propSprites);
@@ -908,6 +1004,13 @@ int main() {
     // viraram campos de EnemyStats / EnemySprites, porque cada inimigo tem os
     // seus.
     const float playerDeathFrameDuration = 0.15f; // morte do player: mais lenta que os 0,1s do resto
+    const float impactFrameDuration = 0.04f;      // faisca: 4 frames em ~0,16s (tem que ser rapida)
+    const float impactSize = 32.0f;               // 16px da planilha desenhados em 32 (dobro exato)
+    const float dashTrailFrameDuration = 0.035f;  // 8 frames em ~0,28s
+    const float dashTrailSize = 110.0f;           // um pouco maior que o player (96)
+    const float dashBarWidth = 34.0f;             // barrinha de dash acima da cabeca
+    const float dashBarHeight = 4.0f;
+    const float dashBarOffsetY = 46.0f;           // altura acima do centro do player
     const float gameOverDelay = 2.0f;             // tempo travado no ultimo frame antes do menu
     const float slowMotionStart = 0.35f;          // velocidade do mundo no instante da morte
     const float slowMotionDuration = 2.0f;        // tempo ate o mundo congelar de vez
@@ -926,24 +1029,69 @@ int main() {
     float gameOverFadeTimer = 0.0f;
     const Rectangle gameOverWindow = { 440.0f, 230.0f, 400.0f, 260.0f };
     const Rectangle gameOverMenuButton = { 490.0f, 390.0f, 300.0f, 55.0f };
+    // Os cinco botoes do menu, empilhados a partir de um ponto so: mexendo no
+    // menuButtonTop ou no menuButtonStep a pilha inteira se reajusta, em vez de
+    // ter que recalcular cinco Y na mao.
+    const float menuButtonTop = GAME.screen.Center.y - 90.0f;
+    const float menuButtonStep = 80.0f;
+    const float menuButtonW = 240.0f;
+    const float menuButtonH = 60.0f;
+
     const Rectangle startButton = {
-        GAME.screen.Center.x - 120.0f,
-        GAME.screen.Center.y - 30.0f,
-        240.0f,
-        60.0f
+        GAME.screen.Center.x - menuButtonW / 2.0f,
+        menuButtonTop, menuButtonW, menuButtonH
     };
     const Rectangle statusTreeButton = {
-        GAME.screen.Center.x - 120.0f,
-        GAME.screen.Center.y + 50.0f,
-        240.0f,
-        60.0f
+        GAME.screen.Center.x - menuButtonW / 2.0f,
+        menuButtonTop + menuButtonStep, menuButtonW, menuButtonH
+    };
+    const Rectangle instructionsButton = {
+        GAME.screen.Center.x - menuButtonW / 2.0f,
+        menuButtonTop + menuButtonStep * 2, menuButtonW, menuButtonH
     };
     const Rectangle menuSettingsButton = {
-        GAME.screen.Center.x - 120.0f,
-        GAME.screen.Center.y + 130.0f,
-        240.0f,
-        60.0f
+        GAME.screen.Center.x - menuButtonW / 2.0f,
+        menuButtonTop + menuButtonStep * 3, menuButtonW, menuButtonH
     };
+    const Rectangle quitButton = {
+        GAME.screen.Center.x - menuButtonW / 2.0f,
+        menuButtonTop + menuButtonStep * 4, menuButtonW, menuButtonH
+    };
+
+    // ---- TELA DE INSTRUCOES ----
+    const Rectangle instructionsPanel = { 220.0f, 60.0f, 840.0f, 600.0f };
+    const Rectangle instructionsBackButton = { 490.0f, 585.0f, 300.0f, 50.0f };
+
+    // Duas colunas: tecla a esquerda, o que ela faz a direita.
+    const char* controlKeys[] = {
+        "WASD", "Mouse", "Clique esquerdo", "ESPACO",
+        "TAB", "M", "ESC", "F1", "F2"
+    };
+    const char* controlActions[] = {
+        "Mover o personagem",
+        "Mirar",
+        "Atirar (pode segurar)",
+        "Dash (atravessa ataques sem dano)",
+        "Inventario",
+        "Mapa",
+        "Pausar",
+        "Modo debug (mostra as hitboxes)",
+        "Trocar de skin"
+    };
+    const int controlCount = 9;
+
+    // Quebradas na mao: o DrawText da raylib nao quebra linha sozinho, e a
+    // fonte padrao e larga. Mantenha cada linha abaixo de ~50 caracteres para
+    // nao vazar pela borda direita do painel.
+    const char* howToPlayLines[] = {
+        "Derrote inimigos para coletar ouro. O ouro NAO",
+        "se perde ao morrer: gaste na arvore de status",
+        "para comecar a proxima run mais forte.",
+        "",
+        "Lobos derrapam antes de saltar. Essa freada e o",
+        "aviso: use o dash para atravessar o bote."
+    };
+    const int howToPlayCount = 6;
     // De onde a tela de configuracoes foi aberta: e para ca que o VOLTAR e o ESC
     // devolvem o jogador. Evita precisar de um estado separado so para o menu.
     GameState settingsReturnState = PAUSED;
@@ -1021,6 +1169,8 @@ int main() {
     // Fila de desenho ordenada por Y, remontada todo frame. Declarada aqui fora
     // para reaproveitar a memoria em vez de alocar 60 vezes por segundo.
     vector<DrawItem> drawOrder;
+
+    bool quitRequested = false;   // botao SAIR: encerra o loop no fim do frame
 
     // O desenho do inimigo e o do player viraram lambdas porque a ordenacao por
     // Y precisa chamar os dois intercalados com os props, em ordem variavel.
@@ -1117,13 +1267,28 @@ int main() {
             SPRITE_SIZE
         };
 
+        // Pisca enquanto esta imune. Usa GetTime() (relogio real) e nao um
+        // timer do mundo: na camera lenta da morte o pisca continua no mesmo
+        // ritmo, em vez de congelar meio transparente.
+        //
+        // A COR diz de onde veio a imunidade: vermelho = tomou dano,
+        // branco translucido = dash. O vermelho tem prioridade, porque levar
+        // dano e a informacao mais urgente das duas.
+        Color playerTint = WHITE;
+        bool blinkOn = sinf((float)GetTime() * 30.0f) > 0.0f;
+
+        if (player.hitFlashTimer > 0.0f)
+            playerTint = blinkOn ? (Color){ 255, 70, 70, 255 } : WHITE;
+        else if (player.invulnerableTimer > 0.0f)
+            playerTint = Fade(WHITE, blinkOn ? 1.0f : 0.35f);
+
         DrawTexturePro(
             getPlayerTexture(),
             playerSource,
             playerDestination,
             (Vector2){ SPRITE_SIZE / 2.0f, SPRITE_SIZE / 2.0f },
             0.0f,
-            WHITE
+            playerTint
         );
 
         if (GAME.debugModeON) {
@@ -1136,7 +1301,7 @@ int main() {
     //--------------------------------------------------------------------------------------
 
     // Main game loop
-    while (!WindowShouldClose()) {
+    while (!WindowShouldClose() && !quitRequested) {
 
         // Update
         //----------------------------------------------------------------------------------
@@ -1166,6 +1331,9 @@ int main() {
                 // refeito do zero a cada nova partida (vida, estado e timers resetados).
                 GAME.projectiles.clear();
                 GAME.goldDrops.clear();
+                GAME.impacts.clear();   // senao a run nova comeca com faiscas da anterior
+                GAME.dashTrails.clear();
+                GAME.afterimages.clear();
                 GAME.runGold = 0;
 
                 // Reset do player. Os campos sao zerados um a um (e nao com
@@ -1180,6 +1348,12 @@ int main() {
                 player.body.position = GAME.world.Center;
                 player.facingLeft = false;
                 player.attackTimer = 0.0f;   // sem cooldown herdado da run passada
+                player.dashTimer = 0.0f;
+                player.dashCooldownTimer = 0.0f;
+                player.invulnerableTimer = 0.0f;   // senao a run nova comeca imune
+                player.hitFlashTimer = 0.0f;
+                player.afterimageDistance = 0.0f;
+                player.dashBarFade = 0.0f;
                 player.deathTimer = 0.0f;
                 player.deathHoldTimer = 0.0f;
                 setPlayerAnimation(PLAYER_IDLE);
@@ -1216,10 +1390,29 @@ int main() {
             }
 
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+                CheckCollisionPointRec(GetMousePosition(), instructionsButton)) {
+                GAME.gameState = INSTRUCTIONS;
+            }
+
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
                 CheckCollisionPointRec(GetMousePosition(), menuSettingsButton)) {
                 settingsReturnState = MENU;
                 GAME.gameState = SETTINGS;
             }
+
+            // Nao fecha a janela aqui no meio do frame: levanta a bandeira e
+            // deixa o loop terminar normalmente, para a limpeza no fim da main
+            // (UnloadTexture, CloseAudioDevice) rodar como deve.
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+                CheckCollisionPointRec(GetMousePosition(), quitButton)) {
+                quitRequested = true;
+            }
+        }
+
+        if (frameState == INSTRUCTIONS &&
+            IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            CheckCollisionPointRec(GetMousePosition(), instructionsBackButton)) {
+            GAME.gameState = MENU;
         }
 
         if (frameState == STATUS_TREE) {
@@ -1355,6 +1548,7 @@ int main() {
         // Nas configuracoes, quem manda e a tela de tras: aberta pelo menu, quem
         // precisa continuar sendo alimentada e a musica do menu.
         bool onMenuMusic = GAME.gameState == MENU || GAME.gameState == STATUS_TREE ||
+            GAME.gameState == INSTRUCTIONS ||
             (GAME.gameState == SETTINGS && settingsReturnState == MENU);
 
         if (onMenuMusic)
@@ -1372,6 +1566,27 @@ int main() {
         }
 
         if (GAME.gameState == PLAYING) {
+            const float playerDeltaTime = getWorldDeltaTime();
+
+            // timers do dash correm sempre, dashando ou nao
+            if (player.dashCooldownTimer > 0.0f)
+                player.dashCooldownTimer -= playerDeltaTime;
+
+            // A barrinha fica opaca enquanto recarrega e desaparece sozinha
+            // depois de encher: um indicador cheio e permanente em cima da
+            // cabeca so polui a tela. Para deixa-la sempre visivel, troque
+            // este bloco por player.dashBarFade = 1.0f;
+            if (player.dashCooldownTimer > 0.0f)
+                player.dashBarFade = 1.0f;
+            else if (player.dashBarFade > 0.0f)
+                player.dashBarFade -= GetFrameTime() * 2.0f;   // ~0,5s de fade
+
+            if (player.invulnerableTimer > 0.0f)
+                player.invulnerableTimer -= playerDeltaTime;
+
+            if (player.hitFlashTimer > 0.0f)
+                player.hitFlashTimer -= playerDeltaTime;
+
             Vector2 movement = {0.0f, 0.0f};
 
             if (IsKeyDown(KEY_D)) {
@@ -1390,22 +1605,119 @@ int main() {
             if (IsKeyDown(KEY_W))
                 movement.y -= 1.0f;
 
-            if (Vector2Length(movement) > 0.0f) {
+            if (Vector2Length(movement) > 0.0f)
                 movement = Vector2Normalize(movement);
-                setPlayerAnimation(PLAYER_RUN);
-            } else {
-                setPlayerAnimation(PLAYER_IDLE);
+
+            // ---------------- DISPARO DO DASH ----------------
+            if (IsKeyPressed(KEY_SPACE) &&
+                player.dashTimer <= 0.0f && player.dashCooldownTimer <= 0.0f) {
+
+                // Com WASD, vai no rumo do WASD. Parado, vai para o lado em que
+                // esta virado - nunca falha silenciosamente.
+                player.dashDirection = (Vector2Length(movement) > 0.0f)
+                    ? movement
+                    : Vector2{ player.facingLeft ? -1.0f : 1.0f, 0.0f };
+
+                player.dashTimer = player.dashDuration;
+                player.dashCooldownTimer = player.dashCooldown + player.dashDuration;
+
+                // Imune do inicio ao fim do deslize, com uma folga curta depois:
+                // sem essa folga voce sai do dash colado no inimigo e toma o
+                // dano no frame seguinte, o que parece roubo.
+                player.invulnerableTimer = player.dashDuration + 0.10f;
+
+                // ---- rastro de vento, no ponto de saida ----
+                DashTrail trail;
+                trail.position = player.body.position;
+                trail.rotation = atan2f(player.dashDirection.y, player.dashDirection.x) * RAD2DEG;
+
+                // Dasheando para a esquerda, o sprite e espelhado e o angulo
+                // desfeito: senao o rastro aparece de cabeca para baixo.
+                if (player.dashDirection.x < 0.0f) {
+                    trail.flipped = true;
+                    trail.rotation += 180.0f;
+                }
+
+                GAME.dashTrails.push_back(trail);
             }
 
-            Vector2 playerDelta = {
-                movement.x * player.body.speed,
-                movement.y * player.body.speed
-            };
-            player.body.position = moveWithCollision(
-                player.body.position, playerDelta, player.body.collider);
+            // ---------------- MOVIMENTO ----------------
+            Vector2 playerDelta;
+
+            if (player.dashTimer > 0.0f) {
+                // Dashando: o WASD nao manda mais em nada ate o deslize acabar.
+                // A distancia e dividida pela duracao, entao o percurso sai
+                // sempre igual independente do FPS.
+                float dashSpeed = player.dashDistance / player.dashDuration;
+                float step = dashSpeed * playerDeltaTime;
+
+                // nao passa do que falta: sem isso, um frame longo (travada,
+                // janela arrastada) jogaria o player longe demais
+                float remaining = dashSpeed * player.dashTimer;
+                if (step > remaining)
+                    step = remaining;
+
+                playerDelta = Vector2Scale(player.dashDirection, step);
+                player.dashTimer -= playerDeltaTime;
+
+                setPlayerAnimation(PLAYER_RUN);   // sem sprite proprio de dash
+            } else {
+                playerDelta = Vector2Scale(movement, player.body.speed);
+
+                if (Vector2Length(movement) > 0.0f)
+                    setPlayerAnimation(PLAYER_RUN);
+                else
+                    setPlayerAnimation(PLAYER_IDLE);
+            }
+
+            Vector2 positionBefore = player.body.position;
+
+            // O dash percorre bem mais que um passo normal, entao vai em
+            // FATIAS de no maximo 8px. Num salto unico de 160px o teste de
+            // colisao so olharia o destino - e voce atravessaria a arvore
+            // inteira sem encostar nela (tunelamento).
+            float distance = Vector2Length(playerDelta);
+            int steps = (distance > 8.0f) ? (int)ceilf(distance / 8.0f) : 1;
+            Vector2 sliceDelta = Vector2Scale(playerDelta, 1.0f / steps);
+
+            for (int s = 0; s < steps; s++) {
+                Vector2 moved = moveWithCollision(
+                    player.body.position, sliceDelta, player.body.collider);
+
+                // bateu em algo: para aqui em vez de insistir nas fatias restantes
+                if (moved.x == player.body.position.x && moved.y == player.body.position.y) {
+                    player.dashTimer = 0.0f;
+                    break;
+                }
+
+                player.body.position = moved;
+            }
 
             player.body.position.x = Clamp(player.body.position.x, 0.0f, (float)GAME.world.Width);
             player.body.position.y = Clamp(player.body.position.y, 0.0f, (float)GAME.world.Height);
+
+            // ---- silhuetas: uma a cada 28px percorridos dashando ----
+            // Medidas por DISTANCIA e nao por tempo, entao o espacamento na
+            // tela fica igual mesmo se o dash parar na metade numa arvore.
+            if (player.dashTimer > 0.0f) {
+                player.afterimageDistance +=
+                    Vector2Distance(positionBefore, player.body.position);
+
+                if (player.afterimageDistance >= 28.0f) {
+                    player.afterimageDistance = 0.0f;
+
+                    Afterimage ghost;
+                    ghost.position = player.body.position;
+                    ghost.texture = getPlayerTexture();   // fotografia do estado atual
+                    ghost.frame = player.currentFrame;
+                    ghost.facingLeft = player.facingLeft;
+                    ghost.spriteOffset = getPlayerSprites().offset;
+                    ghost.life = ghost.maxLife;
+                    GAME.afterimages.push_back(ghost);
+                }
+            } else {
+                player.afterimageDistance = 0.0f;
+            }
         }
 
         if (IsKeyPressed(KEY_TAB)) {
@@ -1417,6 +1729,8 @@ int main() {
             else if (GAME.gameState == MAP) GAME.gameState = GameState::PLAYING;
         if (IsKeyPressed(KEY_ESCAPE)) {
             if (GAME.gameState == STATUS_TREE)
+                GAME.gameState = MENU;
+            else if (GAME.gameState == INSTRUCTIONS)
                 GAME.gameState = MENU;
             else if (GAME.gameState == PLAYING)
                 GAME.gameState = PAUSED;
@@ -1758,11 +2072,21 @@ int main() {
                     if (enemy.enemyState == EnemyState::DYING)
                         continue;
 
-                    if (CheckCollisionRecs(
-                        getHitbox(bullet.body.position, bullet.body.collider),
-                        getHitbox(enemy.body.position, enemy.body.collider))) {
+                    Rectangle bulletBox = getHitbox(bullet.body.position, bullet.body.collider);
+                    Rectangle enemyBox  = getHitbox(enemy.body.position, enemy.body.collider);
+
+                    if (CheckCollisionRecs(bulletBox, enemyBox)) {
                             bullet.life--;
                             enemy.healthPoints -= bullet.damage;
+
+                            // A faisca nasce no CENTRO DA SOBREPOSICAO das duas
+                            // hitboxes, e nao no centro da bala: assim ela
+                            // aparece encostada no inimigo, e nao dentro dele.
+                            Rectangle overlap = GetCollisionRec(bulletBox, enemyBox);
+                            spawnImpact(
+                                (Vector2){ overlap.x + overlap.width / 2.0f,
+                                           overlap.y + overlap.height / 2.0f },
+                                bullet.direction);
                         }
 
                     if (bullet.life <= 0) break;
@@ -1773,8 +2097,59 @@ int main() {
                     continue;
                 }
 
-                bullet.body.position = Vector2Add(bullet.body.position,
+                Vector2 nextBulletPosition = Vector2Add(bullet.body.position,
                     Vector2Scale(bullet.direction, bullet.body.speed * GAME.worldTimeScale));
+
+                // A bala para na arvore/pedra em vez de atravessar. A faisca
+                // sai na posicao ANTERIOR, que e a ultima fora do obstaculo -
+                // na nova ela ja estaria enfiada dentro do tronco.
+                if (hitsWall(nextBulletPosition, bullet.body.collider)) {
+                    spawnImpact(bullet.body.position, bullet.direction);
+                    GAME.projectiles.erase(GAME.projectiles.begin() + i);
+                    continue;
+                }
+
+                bullet.body.position = nextBulletPosition;
+            }
+
+            // ---- FAISCAS DE IMPACTO ----
+            // Puramente visuais: tocam a animacao uma vez e saem do vetor.
+            // De tras para frente porque a lista encolhe durante o laco.
+            for (int i = (int)GAME.impacts.size() - 1; i >= 0; i--) {
+                Impact& impact = GAME.impacts[i];
+
+                impact.frameTimer += getWorldDeltaTime();
+
+                if (impact.frameTimer >= impactFrameDuration) {
+                    impact.frameTimer = 0.0f;
+                    impact.currentFrame++;
+
+                    if (impact.currentFrame >= effectsSprites.hitSparkFrames)
+                        GAME.impacts.erase(GAME.impacts.begin() + i);
+                }
+            }
+
+            // ---- RASTROS DE VENTO DO DASH ----
+            for (int i = (int)GAME.dashTrails.size() - 1; i >= 0; i--) {
+                DashTrail& trail = GAME.dashTrails[i];
+
+                trail.frameTimer += getWorldDeltaTime();
+
+                if (trail.frameTimer >= dashTrailFrameDuration) {
+                    trail.frameTimer = 0.0f;
+                    trail.currentFrame++;
+
+                    if (trail.currentFrame >= effectsSprites.dashTrailFrames)
+                        GAME.dashTrails.erase(GAME.dashTrails.begin() + i);
+                }
+            }
+
+            // ---- SILHUETAS ----
+            for (int i = (int)GAME.afterimages.size() - 1; i >= 0; i--) {
+                GAME.afterimages[i].life -= getWorldDeltaTime();
+
+                if (GAME.afterimages[i].life <= 0.0f)
+                    GAME.afterimages.erase(GAME.afterimages.begin() + i);
             }
 
             // Inimigo sem vida entra em DYING (perde a hitbox e para de agir);
@@ -1919,6 +2294,22 @@ int main() {
                     WHITE
                 );
 
+                bool instructionsHovered = menuButtonsActive &&
+                    CheckCollisionPointRec(mousePosition, instructionsButton);
+                DrawRectangleRec(
+                    instructionsButton,
+                    instructionsHovered ? DARKPURPLE : PURPLE
+                );
+                DrawRectangleLinesEx(instructionsButton, 3.0f, WHITE);
+                DrawText(
+                    "INSTRUCOES",
+                    instructionsButton.x + instructionsButton.width / 2.0f -
+                        MeasureText("INSTRUCOES", 20) / 2.0f,
+                    instructionsButton.y + 20.0f,
+                    20,
+                    WHITE
+                );
+
                 bool menuSettingsHovered = menuButtonsActive &&
                     CheckCollisionPointRec(mousePosition, menuSettingsButton);
                 DrawRectangleRec(
@@ -1934,6 +2325,70 @@ int main() {
                     20,
                     WHITE
                 );
+
+                // Vermelho de proposito: e o unico botao destrutivo da tela,
+                // entao nao deve parecer igual aos outros.
+                bool quitHovered = menuButtonsActive &&
+                    CheckCollisionPointRec(mousePosition, quitButton);
+                DrawRectangleRec(
+                    quitButton,
+                    quitHovered ? RED : MAROON
+                );
+                DrawRectangleLinesEx(quitButton, 3.0f, WHITE);
+                DrawText(
+                    "SAIR",
+                    quitButton.x + quitButton.width / 2.0f -
+                        MeasureText("SAIR", 20) / 2.0f,
+                    quitButton.y + 20.0f,
+                    20,
+                    WHITE
+                );
+            } else if (GAME.gameState == INSTRUCTIONS) {
+                DrawTexturePro(
+                    menuBackground,
+                    (Rectangle){0, 0, (float)menuBackground.width, (float)menuBackground.height},
+                    (Rectangle){0, 0, (float)GAME.screen.Width, (float)GAME.screen.Height},
+                    (Vector2){0, 0},
+                    0.0f,
+                    WHITE
+                );
+                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, Fade(BLACK, 0.7f));
+
+                DrawRectangleRec(instructionsPanel, Fade(BLACK, 0.85f));
+                DrawRectangleLinesEx(instructionsPanel, 3.0f, WHITE);
+
+                DrawText("INSTRUCOES",
+                    (int)GAME.screen.Center.x - MeasureText("INSTRUCOES", 36) / 2,
+                    (int)instructionsPanel.y + 25, 36, WHITE);
+
+                // ---- controles, em duas colunas ----
+                DrawText("CONTROLES", (int)instructionsPanel.x + 60,
+                    (int)instructionsPanel.y + 80, 24, GOLD);
+
+                for (int i = 0; i < controlCount; i++) {
+                    int lineY = (int)instructionsPanel.y + 115 + i * 24;
+
+                    DrawText(controlKeys[i], (int)instructionsPanel.x + 70, lineY, 20, LIGHTGRAY);
+                    DrawText(controlActions[i], (int)instructionsPanel.x + 260, lineY, 20, WHITE);
+                }
+
+                // ---- como jogar ----
+                DrawText("COMO JOGAR", (int)instructionsPanel.x + 60,
+                    (int)instructionsPanel.y + 340, 24, GOLD);
+
+                for (int i = 0; i < howToPlayCount; i++) {
+                    DrawText(howToPlayLines[i], (int)instructionsPanel.x + 70,
+                        (int)instructionsPanel.y + 375 + i * 23, 18, LIGHTGRAY);
+                }
+
+                bool backHovered =
+                    CheckCollisionPointRec(GetMousePosition(), instructionsBackButton);
+                DrawRectangleRec(instructionsBackButton, backHovered ? BLUE : DARKBLUE);
+                DrawRectangleLinesEx(instructionsBackButton, 2.0f, WHITE);
+                DrawText("VOLTAR",
+                    (int)(instructionsBackButton.x + instructionsBackButton.width / 2.0f) -
+                        MeasureText("VOLTAR", 20) / 2,
+                    (int)instructionsBackButton.y + 15, 20, WHITE);
             } else if (GAME.gameState == STATUS_TREE) {
                 Vector2 treeTopLeft = skillTreeToScreen({ 0.0f, 0.0f });
                 DrawTexturePro(
@@ -2169,6 +2624,59 @@ int main() {
                         }
                     }
 
+                    // ---- EFEITOS DO DASH ----
+                    // Desenhados ANTES da ordenacao por Y, entao ficam atras do
+                    // player e dos inimigos: sao o que voce deixou para tras.
+                    if (drawEntities) {
+                        // silhuetas: quanto mais velhas, mais transparentes
+                        for (const Afterimage& ghost : GAME.afterimages) {
+                            float fade = Clamp(ghost.life / ghost.maxLife, 0.0f, 1.0f);
+                            const float SPRITE_SIZE = 96.0f;
+                            float dir = ghost.facingLeft ? -1.0f : 1.0f;
+
+                            Rectangle ghostSource = { ghost.frame * 128.0f, 0.0f, 128.0f, 128.0f };
+                            if (ghost.facingLeft)
+                                ghostSource.width = -ghostSource.width;
+
+                            DrawTexturePro(
+                                ghost.texture,
+                                ghostSource,
+                                (Rectangle){ ghost.position.x + ghost.spriteOffset.x * dir,
+                                             ghost.position.y + ghost.spriteOffset.y,
+                                             SPRITE_SIZE, SPRITE_SIZE },
+                                (Vector2){ SPRITE_SIZE / 2.0f, SPRITE_SIZE / 2.0f },
+                                0.0f,
+                                // azulado: separa a silhueta do player de verdade
+                                Fade((Color){ 140, 190, 255, 255 }, fade * 0.55f)
+                            );
+                        }
+
+                        // rastro de vento no ponto de saida
+                        float trailFrameWidth =
+                            (float)effectsSprites.dashTrail.width / effectsSprites.dashTrailFrames;
+                        float trailFrameHeight = (float)effectsSprites.dashTrail.height;
+
+                        for (const DashTrail& trail : GAME.dashTrails) {
+                            Rectangle trailSource = {
+                                trail.currentFrame * trailFrameWidth, 0.0f,
+                                trailFrameWidth, trailFrameHeight
+                            };
+
+                            if (trail.flipped)
+                                trailSource.width = -trailSource.width;
+
+                            DrawTexturePro(
+                                effectsSprites.dashTrail,
+                                trailSource,
+                                (Rectangle){ trail.position.x, trail.position.y,
+                                             dashTrailSize, dashTrailSize },
+                                (Vector2){ dashTrailSize / 2.0f, dashTrailSize / 2.0f },
+                                trail.rotation,
+                                WHITE
+                            );
+                        }
+                    }
+
                     // ---------------- ORDENACAO POR Y ----------------
                     // Quem esta mais embaixo na tela esta mais perto da camera, e
                     // por isso e desenhado por ultimo. E isto que faz o player
@@ -2232,6 +2740,52 @@ int main() {
 
                             if (GAME.debugModeON)
                                 DrawRectangleLinesEx(getHitbox(bullet.body.position, bullet.body.collider), 1.0f, ORANGE);
+                        }
+                    }
+
+                    // ---- BARRA DE DASH ----
+                    // Desenhada no MUNDO (dentro do BeginMode2D) e nao no HUD,
+                    // para acompanhar o player. Fica acima da cabeca dele.
+                    if (drawEntities && player.dashBarFade > 0.0f) {
+                        float cooldownTotal = player.dashCooldown + player.dashDuration;
+                        float charge = 1.0f -
+                            Clamp(player.dashCooldownTimer / cooldownTotal, 0.0f, 1.0f);
+
+                        float barX = player.body.position.x - dashBarWidth / 2.0f;
+                        float barY = player.body.position.y - dashBarOffsetY;
+                        float fade = Clamp(player.dashBarFade, 0.0f, 1.0f);
+
+                        // trilho escuro por baixo, para a barra branca aparecer
+                        // tambem sobre o chao claro
+                        DrawRectangle((int)barX - 1, (int)barY - 1,
+                            (int)dashBarWidth + 2, (int)dashBarHeight + 2,
+                            Fade(BLACK, 0.55f * fade));
+
+                        DrawRectangle((int)barX, (int)barY,
+                            (int)(dashBarWidth * charge), (int)dashBarHeight,
+                            Fade(WHITE, fade));
+                    }
+
+                    // ---- FAISCAS DE IMPACTO ----
+                    // Por ultimo, em cima de tudo: e um flash, nao um objeto do
+                    // mundo, entao nao entra na ordenacao por Y.
+                    if (drawEntities) {
+                        float sparkFrameWidth =
+                            (float)effectsSprites.hitSpark.width / effectsSprites.hitSparkFrames;
+                        float sparkFrameHeight = (float)effectsSprites.hitSpark.height;
+
+                        for (const Impact& impact : GAME.impacts) {
+                            DrawTexturePro(
+                                effectsSprites.hitSpark,
+                                (Rectangle){ impact.currentFrame * sparkFrameWidth, 0.0f,
+                                             sparkFrameWidth, sparkFrameHeight },
+                                (Rectangle){ impact.position.x, impact.position.y,
+                                             impactSize, impactSize },
+                                // pivo no centro: e em volta dele que a faisca gira
+                                (Vector2){ impactSize / 2.0f, impactSize / 2.0f },
+                                impact.rotation,
+                                WHITE
+                            );
                         }
                     }
 
@@ -2374,6 +2928,8 @@ int main() {
     UnloadTexture(wolfSprites.attack);
 
     UnloadTexture(effectsSprites.coin);
+    UnloadTexture(effectsSprites.hitSpark);
+    UnloadTexture(effectsSprites.dashTrail);
 
     UnloadMusicStream(menuMusic);
     UnloadMusicStream(gameMusic);
