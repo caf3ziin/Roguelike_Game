@@ -38,9 +38,9 @@ static const char* movementNames[SKILL_NODES_PER_BRANCH] = {
 };
 
 static const char* movementDescriptions[SKILL_NODES_PER_BRANCH] = {
-    "+%d de velocidade de movimento",
-    "+%d de velocidade de movimento",
-    "+%d de velocidade de movimento"
+    "+%.1f de velocidade de movimento",
+    "+%.1f de velocidade de movimento",
+    "+%.1f de velocidade de movimento"
 };
 
 static const char* weaponsNames[SKILL_NODES_PER_BRANCH] = {

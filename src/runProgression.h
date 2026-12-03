@@ -71,7 +71,10 @@ struct Upgrade {
 struct PlayerRunStats {
     int healthPoints = 100;
     int maxHealthPoints = 100;   // vida cheia, usada para restaurar no inicio de cada run
-    int speed = 5;
+    // Agora em float e bem mais perto do zumbi (2,0) que antes: o dash deixou
+    // de ser luxo e virou a saida de cerco. Ainda um pouco acima do lobo (3,5),
+    // entao da para escapar dele raspando.
+    float speed = 3.8f;
     int attackPower = 10;
     int defense = 0;
 
@@ -101,6 +104,7 @@ struct RunProgress {
 
     int level = 1;
     int xp = 0;                // xp acumulado rumo ao proximo nivel
+    float elapsed = 0.0f;      // tempo de jogo desta run, em segundos
     int pendingLevelUps = 0;   // niveis subidos ainda sem melhoria escolhida
 
     // Brilho de level up tocando sobre o player. Enquanto toca, o jogo segue
@@ -160,6 +164,13 @@ inline constexpr int   wolfRampKills       = 250;
 inline constexpr float wolfChanceAtUnlock  = 0.10f;
 inline constexpr float wolfChanceMax       = 0.45f;
 
+// Vida e dano dos inimigos normais crescem com a run. Os DOIS medidores
+// contam e vale o que estiver mais adiantado: so por mortes, dava para segurar
+// a dificuldade fugindo sem matar; so por tempo, castigava quem joga rapido.
+inline constexpr int   enemyScaleKillsToMax   = 300;
+inline constexpr float enemyScaleSecondsToMax = 420.0f;   // 7 minutos
+inline constexpr float enemyScaleMax          = 3.0f;     // teto: 3x a vida e o dano base
+
 inline constexpr float levelUpFrameDuration = 0.07f;   // 8 frames em ~0,56s
 inline constexpr float levelUpEffectSize    = 128.0f;  // 32px da planilha no tamanho do player
 
@@ -169,6 +180,11 @@ extern const Upgrade UPGRADES[UPGRADE_COUNT];
 // ---------------------------------------------------------------------------
 //  FUNCOES
 // ---------------------------------------------------------------------------
+
+// Quanto a vida e o dano de um inimigo NORMAL sao multiplicados ao nascer,
+// conforme a run avanca. Chefe nao passa por aqui: ele ja nasce grande e em
+// marcos fixos. Devolve 1.0 no comeco da run e nunca passa de enemyScaleMax.
+float enemyStatScale(int enemiesKilled, float runSeconds);
 
 // Fatia dos inimigos novos que nasce lobo, conforme a run avanca. Devolve 0
 // antes da trava, entao o inicio da run sai so com zumbi sem nenhum caso

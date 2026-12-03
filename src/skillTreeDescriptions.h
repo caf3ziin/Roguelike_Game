@@ -28,7 +28,7 @@ const int SKILL_NODES_PER_BRANCH = 3;
 struct SkillValues {
     int attackPerLevel = 0;      // dano a mais por nivel
     int defensePerLevel = 0;     // pontos percentuais de reducao de dano por nivel
-    int speedPerLevel = 0;       // velocidade a mais por nivel
+    float speedPerLevel = 0.0f;  // velocidade a mais NESTE nivel (varia por no)
     int goldChancePerLevel = 0;  // pontos percentuais de chance de drop por nivel
     int goldAmountPerLevel = 0;  // ouro a mais em cada drop por nivel
 };

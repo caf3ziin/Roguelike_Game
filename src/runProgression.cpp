@@ -49,6 +49,20 @@ XpReward getEnemyXpReward(EnemyType type) {
 // ---------------------------------------------------------------------------
 //  PROGRESSAO DE DIFICULDADE
 // ---------------------------------------------------------------------------
+float enemyStatScale(int enemiesKilled, float runSeconds) {
+    const float byKills = enemyScaleKillsToMax > 0
+        ? (float)enemiesKilled / (float)enemyScaleKillsToMax
+        : 1.0f;
+    const float byTime = enemyScaleSecondsToMax > 0.0f
+        ? runSeconds / enemyScaleSecondsToMax
+        : 1.0f;
+
+    // Vale o medidor mais adiantado dos dois.
+    const float progress = Clamp(fmaxf(byKills, byTime), 0.0f, 1.0f);
+
+    return 1.0f + (enemyScaleMax - 1.0f) * progress;
+}
+
 float wolfSpawnChance(int enemiesKilled) {
     if (enemiesKilled < wolfUnlockKills)
         return 0.0f;   // inicio da run: so zumbi
@@ -197,7 +211,10 @@ void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run) {
             break;
 
         case UP_SPEED:
-            stats.speed += 1;
+            // Mesmo passo do primeiro no da loja. Com a base em 3,8 um +1
+            // inteiro seria um salto de 26% por carta, e a AGILIDADE empilha
+            // ate cinco vezes.
+            stats.speed += 0.4f;
             break;
 
         case UP_FIRE_RATE:
@@ -264,6 +281,8 @@ void RunProgress::reset() {
     effectPlaying = false;
     effectFrame = 0;
     effectTimer = 0.0f;
+
+    elapsed = 0.0f;
 
     choices[0] = choices[1] = choices[2] = -1;
     selected = -1;

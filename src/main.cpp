@@ -595,6 +595,22 @@ Enemy createEnemy(EnemyType type) {
             break;
     }
 
+    // Inimigo normal nasce mais forte conforme a run avanca. O chefe fica de
+    // fora: ele ja nasce grande e em marcos fixos, escalar os dois dobraria a
+    // curva. Aplicado AQUI, no nascimento - quem ja esta no mapa nao muda.
+    const bool isBoss =
+        type == MINOTAUR_1 || type == MINOTAUR_2 || type == MINOTAUR_3;
+
+    if (!isBoss) {
+        const float scale = enemyStatScale(GAME.normalEnemiesKilled, GAME.run.elapsed);
+
+        enemy.healthPoints = (int)(enemy.healthPoints * scale);
+        enemy.powerPoints  = (int)(enemy.powerPoints  * scale);
+
+        if (enemy.powerPoints < 1)
+            enemy.powerPoints = 1;
+    }
+
     uniform_int_distribution<int> ranHeight(0, GAME.MAP_H * GAME.TILE - 40);
     uniform_int_distribution<int> ranWidth(0, GAME.MAP_W * GAME.TILE - 40);
 
@@ -1475,12 +1491,15 @@ int main() {
     // daqui: mudando o balanceamento, o texto muda junto sozinho.
     const int attackPowerPerLevel = 5;
     const int defensePerLevel = 5;
-    const int speedPerLevel = 1;
+    // Ganho de velocidade de CADA no do ramo de movimento, em ordem. Virou
+    // tabela porque os nos deixaram de valer todos a mesma coisa: o ultimo e
+    // o salto grande, os dois primeiros sao degraus curtos.
+    const float movementSpeedPerLevel[3] = { 0.4f, 0.5f, 1.0f };
 
     const SkillValues skillValues = {
         .attackPerLevel = attackPowerPerLevel,
         .defensePerLevel = defensePerLevel,
-        .speedPerLevel = speedPerLevel,
+        .speedPerLevel = movementSpeedPerLevel[0],   // trocado por no no tooltip
         .goldChancePerLevel = (int)(goldDropChancePerLevel * 100.0f),
         .goldAmountPerLevel = goldValuePerLevel
     };
@@ -1497,7 +1516,13 @@ int main() {
 
         player.attackPower = playerDefaults.attackPower + player.attackLevel * attackPowerPerLevel;
         player.defense     = playerDefaults.defense     + player.defenseLevel * defensePerLevel;
-        player.speed       = playerDefaults.speed       + player.movementLevel * speedPerLevel;
+        player.speed       = playerDefaults.speed;
+
+        // Cada no comprado soma o SEU ganho, e nao um valor unico vezes o
+        // nivel: os tres degraus do ramo de movimento sao diferentes.
+        for (int i = 0; i < player.movementLevel && i < 3; i++)
+            player.speed += movementSpeedPerLevel[i];
+
         player.body.speed  = (float)player.speed;
     };
     applySkillLevels();
@@ -1979,7 +2004,7 @@ int main() {
                             CheckCollisionPointCircle(mousePosition, movementNode, nodeRadius) &&
                             GAME.gold >= statusUpgradeCosts[i]) {
                             GAME.gold -= statusUpgradeCosts[i];
-                            player.speed += speedPerLevel;
+                            player.speed += movementSpeedPerLevel[i];
                             player.body.speed = (float)player.speed;  // e o corpo que anda
                             player.movementLevel++;
                             boughtSomething = true;
@@ -2098,6 +2123,11 @@ int main() {
             UpdateMusicStream(menuMusic);
         else
             UpdateMusicStream(gameMusic);
+
+        // Relogio da run: anda so jogando, entao pausar ou abrir a tela de
+        // melhoria nao faz a dificuldade subir de graca.
+        if (GAME.gameState == PLAYING)
+            GAME.run.elapsed += GetFrameTime();
 
         if (GAME.gameState == PLAYING) {
             player.frameTimer += GetFrameTime();
@@ -3370,8 +3400,14 @@ int main() {
                         int cost = branchCosts[hoveredBranch][hoveredNode];
 
                         const char* title = getSkillName(branch, hoveredNode);
+                        // O ramo de movimento tem ganho diferente por no, entao
+                        // o tooltip precisa do valor DAQUELE no, nao de um fixo.
+                        SkillValues hoveredValues = skillValues;
+                        if (branch == SKILL_MOVEMENT)
+                            hoveredValues.speedPerLevel = movementSpeedPerLevel[hoveredNode];
+
                         const char* description =
-                            getSkillDescription(branch, hoveredNode, skillValues);
+                            getSkillDescription(branch, hoveredNode, hoveredValues);
 
                         const char* status;
                         Color statusColor;
