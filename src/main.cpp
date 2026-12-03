@@ -22,7 +22,24 @@ enum PlayerSkin { KITSUNE, GANGSTER, SOLDIER};
 enum EnemyType { ZOMBIE, WOLF, MINOTAUR_1, MINOTAUR_2, MINOTAUR_3 };
 enum PlayerAnimation { PLAYER_RUN, PLAYER_IDLE, PLAYER_ATTACK, PLAYER_DEAD};
 
-enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, PLAYER_DYING, GAME_OVER };
+// LEVEL_UP e a tela das 3 melhorias. Ela NAO esta na cadeia do ESC de
+// proposito: o player e obrigado a escolher uma antes de poder pausar de novo.
+enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, LEVEL_UP, PLAYER_DYING, GAME_OVER };
+
+// Melhorias que podem ser sorteadas ao subir de nivel. A ordem aqui e a mesma
+// da tabela UPGRADES la embaixo: as duas sao indexadas pelo mesmo numero,
+// entao mexer numa exige mexer na outra. Fica aqui em cima, e nao junto da
+// tabela, porque o GameStructure precisa do UPGRADE_COUNT.
+enum UpgradeId {
+    UP_DAMAGE, UP_MAX_HEALTH, UP_DEFENSE, UP_SPEED,
+    UP_FIRE_RATE, UP_DASH_COOLDOWN, UP_MAGNET, UP_HEAL,
+    UP_MULTISHOT, UP_PIERCE, UP_DASH_DAMAGE, UP_LIFESTEAL,
+    UPGRADE_COUNT
+};
+
+// Como o xp cai do inimigo. O player escolhe nas configuracoes: muitos orbes
+// de 1 xp ficam melhor de ver, mas pesam quando a tela enche.
+enum XpOrbMode { XP_ORBS_MANY, XP_ORBS_SINGLE };
 enum EnemyState { ROAMING, SEARCHING, ATTACKING, IDLE, DYING};
 
 // Fases de uma investida. Zumbi e minotauro so usam WINDUP (batem parados, o
@@ -83,6 +100,10 @@ struct Enemy {
 
     float roamingMovementTimer = 0.0f;
     Vector2 roamingDirection = {0.0f, 0.0f};
+    // Marca que este inimigo ja levou o dano do dash ATUAL. Sem isso, o dash
+    // com dano acertaria o mesmo inimigo a cada frame da travessia.
+    bool hitByCurrentDash = false;
+
     int attackFrame = 0;
     float attackFrameTimer = 0.0f;
     float idleTimer = 0.0f;
@@ -113,6 +134,16 @@ struct GoldDrop {
 
     int currentFrame = 0;
     float frameTimer = 0.0f;
+};
+
+// Orbe de experiencia largado por um inimigo morto. Usa a mesma mecanica do
+// ouro: fica parado ate o player entrar no raio do ima, e dai e puxado
+// acelerando ate encostar. O placeholder e um quadradinho ciano.
+struct XpOrb {
+    Vector2 position = { 0, 0 };
+    int value = 1;
+    float bobTimer = 0.0f;    // balancinho vertical, puramente visual
+    float pullSpeed = 0.0f;   // velocidade atual da atracao
 };
 
 // Machado dropado por um chefe. Ao chegar perto dele, o jogador pega o item
@@ -198,6 +229,32 @@ struct GameStructure {
     int normalZombiesKilled = 0;
     int bossesSpawned = 0;
 
+    // ---------------- EXPERIENCIA E NIVEL ----------------
+    // Tudo aqui e da RUN: o startGame devolve o nivel a 1 e zera o resto. O que
+    // o player compra na loja e outra coisa e nao passa por aqui.
+    vector<XpOrb> xpOrbs;
+    int playerLevel = 1;
+    int runXp = 0;             // xp acumulado rumo ao proximo nivel
+    int pendingLevelUps = 0;   // niveis subidos ainda sem melhoria escolhida
+
+    // Efeito de level up tocando sobre o player. Enquanto ele toca o jogo segue
+    // rodando; a tela de melhoria so abre quando a animacao termina.
+    bool levelUpEffectPlaying = false;
+    int levelUpEffectFrame = 0;
+    float levelUpEffectTimer = 0.0f;
+
+    // As 3 opcoes sorteadas para o nivel atual, como indices da tabela de
+    // melhorias. -1 = vazio.
+    int levelUpChoices[3] = { -1, -1, -1 };
+
+    // Qual das 3 cartas esta marcada no momento (0..2), ou -1 se nenhuma. O
+    // clique na carta so marca; quem aplica a melhoria e o botao de confirmar.
+    int levelUpSelected = -1;
+
+    // Quantas vezes cada melhoria ja foi pega NESTA run, para respeitar o teto
+    // de cada uma no sorteio.
+    int upgradeTaken[UPGRADE_COUNT] = { 0 };
+
     // Escala de tempo do mundo: 1.0 = normal. Na morte do player ela cai ate 0,
     // e tudo que anda/anima pelo mundo entra em camera lenta e congela junto.
     float worldTimeScale = 1.0f;
@@ -268,6 +325,17 @@ struct Players {
     // branco translucido (dash).
     float hitFlashTimer = 0.0f;
 
+    // ---- MELHORIAS DA RUN ----
+    // Estes campos sao exclusivos da partida: o startGame devolve todos ao
+    // valor de fabrica. Ataque, defesa e velocidade NAO tem campo aqui porque
+    // a loja tambem mexe neles, e o applySkillLevels ja os remonta a partir
+    // dos niveis comprados.
+    int projectileCount = 1;     // balas por disparo (leque)
+    int projectilePierce = 0;    // inimigos a mais que a bala atravessa
+    int dashDamage = 0;          // dano ao atravessar um inimigo dashando (0 = desligado)
+    int lifeSteal = 0;           // vida recuperada por inimigo morto
+    float magnetScale = 1.0f;    // multiplicador do raio do ima de coleta
+
     bool facingLeft = false;
 
     PlayerSkin skin = KITSUNE;
@@ -284,6 +352,143 @@ struct Players {
 };
 // Player 1
 Players player;
+
+// ================= EXPERIENCIA, NIVEL E MELHORIAS =================
+
+// Pisos de balanceamento: abaixo disto a melhoria deixaria de ter efeito util,
+// entao ela para de ser oferecida em vez de virar uma carta morta no sorteio.
+const float attackDelayFloor  = 0.08f;   // teto pratico de cadencia de tiro
+const float dashCooldownFloor = 1.2f;
+
+// Quanto xp cada inimigo larga, sorteado nesta faixa. Acompanha o quanto cada
+// um custa para matar: o lobo tem menos vida que o zumbi, mas e bem mais
+// rapido e perigoso, entao vale um pouco mais.
+struct XpReward { int min; int max; };
+
+XpReward getEnemyXpReward(EnemyType type) {
+    switch (type) {
+        case WOLF:       return {  5,   9 };
+        case MINOTAUR_1: return { 60,  90 };
+        case MINOTAUR_2: return { 100, 140 };
+        case MINOTAUR_3: return { 150, 200 };
+        case ZOMBIE:
+        default:         return {  3,   6 };
+    }
+}
+
+// Curva de nivel: o xp pedido cresce ~28% a cada nivel. Com o zumbi valendo
+// de 3 a 6, o nivel 2 sai com ~6 zumbis e o 10 com ~30 - rapido no comeco da
+// run e cada vez mais espacado.
+const float xpBaseRequirement   = 25.0f;
+const float xpRequirementGrowth = 1.28f;
+
+int xpToNextLevel(int level) {
+    return (int)(xpBaseRequirement * powf(xpRequirementGrowth, (float)(level - 1)));
+}
+
+// ---- TABELA DE MELHORIAS ----
+struct Upgrade {
+    const char* name;
+    const char* description;
+    int maxTimes;   // 0 = sem limite
+};
+
+// As tres primeiras sao sem limite de proposito: garantem que SEMPRE existam
+// pelo menos 3 melhorias disponiveis para sortear, por mais longa que a run
+// seja. Sem isso a tela poderia abrir com menos de 3 cartas.
+const Upgrade UPGRADES[UPGRADE_COUNT] = {
+    { "FORCA",        "+4 de dano por tiro",                0 },
+    { "VITALIDADE",   "+20 de vida maxima e atual",         0 },
+    { "+ARMADURA",      "+3 de defesa",                     0 },
+    { "AGILIDADE",    "+1 de velocidade de movimento",      5 },
+    { "GATILHO LEVE", "dispara 15% mais rapido",            6 },
+    { "+FOLEGO",       "-0.6s no cooldown do dash",         5 },
+    { "COBICA",       "+40% no raio de coleta",             4 },
+    { "CURATIVO",     "recupera 40 de vida",                0 },
+    { "ESCOPETA",   "+1 projetil por disparo",              4 },
+    { "PERFURANTE",   "a bala atravessa +1 inimigo",        4 },
+    { "INVESTIDA",    "o dash fere quem for atravessado",   3 },
+    { "VAMPIRISMO",  "+2 de vida por inimigo morto",       5 },
+};
+
+// Uma melhoria so entra no sorteio se ainda fizer diferenca: curar com a vida
+// cheia ou reduzir uma cadencia que ja bateu o piso seria carta desperdicada.
+bool isUpgradeAvailable(int id) {
+    if (UPGRADES[id].maxTimes > 0 && GAME.upgradeTaken[id] >= UPGRADES[id].maxTimes)
+        return false;
+
+    if (id == UP_HEAL)
+        return player.healthPoints < player.maxHealthPoints;
+
+    if (id == UP_FIRE_RATE)
+        return player.attackDelay > attackDelayFloor;
+
+    if (id == UP_DASH_COOLDOWN)
+        return player.dashCooldown > dashCooldownFloor;
+
+    return true;
+}
+
+void applyUpgrade(int id) {
+    switch (id) {
+        case UP_DAMAGE:
+            player.attackPower += 4;
+            break;
+
+        case UP_MAX_HEALTH:
+            player.maxHealthPoints += 20;
+            player.healthPoints += 20;   // senao a vida nova nasce vazia
+            break;
+
+        case UP_DEFENSE:
+            player.defense += 3;
+            break;
+
+        case UP_SPEED:
+            player.speed += 1;
+            player.body.speed = (float)player.speed;   // e o corpo que anda
+            break;
+
+        case UP_FIRE_RATE:
+            player.attackDelay = fmaxf(attackDelayFloor, player.attackDelay * 0.85f);
+            break;
+
+        case UP_DASH_COOLDOWN:
+            player.dashCooldown = fmaxf(dashCooldownFloor, player.dashCooldown - 0.6f);
+            break;
+
+        case UP_MAGNET:
+            player.magnetScale += 0.4f;
+            break;
+
+        case UP_HEAL:
+            player.healthPoints += 40;
+            if (player.healthPoints > player.maxHealthPoints)
+                player.healthPoints = player.maxHealthPoints;
+            break;
+
+        case UP_MULTISHOT:
+            player.projectileCount++;
+            break;
+
+        case UP_PIERCE:
+            player.projectilePierce++;
+            break;
+
+        case UP_DASH_DAMAGE:
+            player.dashDamage += 25;
+            break;
+
+        case UP_LIFESTEAL:
+            player.lifeSteal += 2;
+            break;
+
+        default:
+            break;
+    }
+
+    GAME.upgradeTaken[id]++;
+}
 
 void drawShieldIcon(Vector2 center, Color color) {
     DrawPoly(center, 6, 13.0f, 0.0f, color);
@@ -391,6 +596,9 @@ struct EffectsSprites {
 
     Texture2D dashTrail;
     int dashTrailFrames = 8;  // player_dash.png: 1024x128 = 8 frames de 128x128
+
+    Texture2D levelUp;
+    int levelUpFrames = 8;    // level_up_burst.png: 256x32 = 8 frames de 32x32
 };
 EffectsSprites effectsSprites;
 
@@ -914,7 +1122,7 @@ int readKeyedInt(const char* fileText, const char* key, int defaultValue) {
 
 // Carrega volume e tela cheia de uma vez. Passa pelo readKeyedInt porque agora
 // o settings.txt tem mais de uma linha, e o sscanf cru so lia a primeira.
-void loadSettings(int& volume, bool& fullscreen) {
+void loadSettings(int& volume, bool& fullscreen, XpOrbMode& xpOrbMode) {
     if (!FileExists(settingsFilePath))
         return;   // primeira vez abrindo: ficam os valores de fabrica
 
@@ -925,18 +1133,22 @@ void loadSettings(int& volume, bool& fullscreen) {
     volume = readKeyedInt(fileText, "musicVolume", volume);
     fullscreen = readKeyedInt(fileText, "fullscreen", fullscreen ? 1 : 0) != 0;
 
+    const int savedOrbMode = readKeyedInt(fileText, "xpOrbMode", (int)xpOrbMode);
+
     UnloadFileText(fileText);
 
     // o arquivo pode ter sido editado na mao: nao confie no numero
     volume = (int)Clamp((float)volume, 0.0f, 100.0f);
+    xpOrbMode = (savedOrbMode == (int)XP_ORBS_SINGLE) ? XP_ORBS_SINGLE : XP_ORBS_MANY;
 }
 
-void saveSettings(int volume, bool fullscreen) {
+void saveSettings(int volume, bool fullscreen, XpOrbMode xpOrbMode) {
     // SaveFileText pede char* (nao const), dai o cast
     SaveFileText(settingsFilePath, (char*)TextFormat(
         "musicVolume=%d\n"
-        "fullscreen=%d\n",
-        volume, fullscreen ? 1 : 0));
+        "fullscreen=%d\n"
+        "xpOrbMode=%d\n",
+        volume, fullscreen ? 1 : 0, (int)xpOrbMode));
 }
 
 // ---------------- PROGRESSO SALVO EM DISCO ----------------
@@ -1071,7 +1283,10 @@ int main() {
     gameMusic.looping = true;
     int musicVolume = 15;          // padrao de quem nunca abriu as configuracoes
     bool fullscreenEnabled = false;
-    loadSettings(musicVolume, fullscreenEnabled);
+    // Muitos orbes como padrao: e o visual melhor. Quem sentir queda de fps
+    // troca para o orbe unico nas configuracoes.
+    XpOrbMode xpOrbMode = XP_ORBS_MANY;
+    loadSettings(musicVolume, fullscreenEnabled, xpOrbMode);
 
     // Quem fechou o jogo em tela cheia reabre em tela cheia.
     if (fullscreenEnabled && !IsWindowFullscreen()) {
@@ -1188,20 +1403,21 @@ int main() {
     Texture2D background = LoadTexture("resources/backgrounds/grassBackground.png");
     Texture2D menuBackground = LoadTexture("resources/backgrounds/menuBackground.png");
     Texture2D skillTreeBackground = LoadTexture("resources/backgrounds/skillTreeBackground.png");
-    Texture2D defenseStatsIcon = LoadTexture("resources/miscellaneousImages/stats/defenseStats.png");
-    Texture2D skullIcon = LoadTexture("resources/miscellaneousImages/skull.png");
-    propSprites.bush = LoadTexture("resources/miscellaneousImages/props/bush.png");
-    propSprites.rock = LoadTexture("resources/miscellaneousImages/props/rock.png");
-    propSprites.tree1 = LoadTexture("resources/miscellaneousImages/props/tree1.png");
-    propSprites.tree2 = LoadTexture("resources/miscellaneousImages/props/tree2.png");
+    Texture2D defenseStatsIcon = LoadTexture("resources/statusImages/defenseStats.png");
+    Texture2D skullIcon = LoadTexture("resources/statusImages/skull.png");
+    propSprites.bush = LoadTexture("resources/sprites/props/bush.png");
+    propSprites.rock = LoadTexture("resources/sprites/props/rock.png");
+    propSprites.tree1 = LoadTexture("resources/sprites/props/tree1.png");
+    propSprites.tree2 = LoadTexture("resources/sprites/props/tree2.png");
     effectsSprites.coin = LoadTexture("resources/sprites/effects/coin_shine.png");
-    effectsSprites.axe = LoadTexture("resources/miscellaneousImages/axeItem.png");
+    effectsSprites.axe = LoadTexture("resources/sprites/effects/axeItem.png");
 
     // LoadTexture direto: os dois PNGs ja vem com transparencia, e o
     // loadSprite comeria o miolo branco da faisca.
     effectsSprites.hitSpark = LoadTexture("resources/sprites/effects/hit_spark_burst.png");
     SetTextureFilter(effectsSprites.hitSpark, TEXTURE_FILTER_POINT);   // 16px esticado: sem borrar
     effectsSprites.dashTrail = LoadTexture("resources/sprites/effects/player_dash.png");
+    effectsSprites.levelUp = LoadTexture("resources/sprites/effects/level_up_burst.png");
 
     // Entrega as texturas ao worldGeneration. Precisa vir antes de gerar o
     // mundo: o tamanho de cada prop sai da proporcao do sprite.
@@ -1254,6 +1470,17 @@ int main() {
     const float goldPullSpeedStart = 60.0f;       // px/s no inicio da atracao
     const float goldPullAcceleration = 900.0f;    // px/s^2 enquanto esta sendo puxado
     const float goldSize = 20.0f;                 // PLACEHOLDER: lado do quadrado amarelo
+    // ---- experiencia ----
+    const float xpMagnetRadius = 130.0f;          // ima maior que o do ouro: xp e o recurso principal
+    const float xpPickupRadius = 18.0f;
+    const float xpPullSpeedStart = 80.0f;
+    const float xpPullAcceleration = 1100.0f;     // puxa mais forte que o ouro
+    const float xpOrbSize = 7.0f;                 // PLACEHOLDER: lado do quadradinho ciano
+    const int xpOrbsPerDropCap = 12;              // teto de orbes por inimigo no modo "muitos"
+    const int xpOrbsActiveCap = 400;              // teto global: acima disso o drop vira orbe unico
+    const float levelUpFrameDuration = 0.07f;     // 8 frames em ~0,56s
+    const float levelUpEffectSize = 128.0f;       // os 32px da planilha ampliados ao tamanho do player
+
     const float axePickupRadius = 32.0f;
     const float axeAttackRange = 78.0f;
     const float axeAttackCooldown = 0.45f;
@@ -1298,33 +1525,71 @@ int main() {
 
     bool quitRequested = false;   // botao SAIR: encerra o loop no fim do frame
 
-    // Duas colunas: tecla a esquerda, o que ela faz a direita.
-    const char* controlKeys[] = {
-        "WASD", "Mouse", "Clique esquerdo", "Clique direito", "ESPACO",
-        "M", "ESC"
-    };
-    const char* controlActions[] = {
-        "Mover o personagem",
-        "Mirar",
-        "Atirar (pode segurar)",
-        "Machado (depois de pegar)",
-        "Dash (atravessa ataques sem dano)",
-        "Mapa",
-        "Pausar"
-    };
-    const int controlCount = 7;
-
+    // ---------------- CONTEUDO DAS INSTRUCOES ----------------
+    // Dividido em paginas: antes era tudo empilhado numa tela so, e as ultimas
+    // linhas acabavam escondidas atras do botao VOLTAR. Com paginas, cada tema
+    // cabe com folga e da para acrescentar texto sem quebrar o layout de novo.
+    //
     // Quebradas na mao: o DrawText da raylib nao quebra linha sozinho, e a
     // fonte padrao e larga. Mantenha cada linha abaixo de ~50 caracteres.
-    const char* howToPlayLines[] = {
-        "Derrote inimigos para coletar ouro. O ouro NAO",
-        "se perde ao morrer: gaste na arvore de status",
-        "para comecar a proxima run mais forte.",
-        "",
-        "Lobos derrapam antes de saltar. Essa freada e o",
-        "aviso: use o dash para atravessar o bote."
+    struct InstructionLine {
+        const char* key;    // nullptr = linha corrida, sem coluna
+        const char* text;
     };
-    const int howToPlayCount = 6;
+
+    struct InstructionPage {
+        const char* title;
+        const InstructionLine* lines;
+        int lineCount;
+    };
+
+    static const InstructionLine controlLines[] = {
+        { "WASD",            "Mover o personagem" },
+        { "Mouse",           "Mirar" },
+        { "Clique esquerdo", "Atirar (pode segurar)" },
+        { "Clique direito",  "Machado (depois de pegar)" },
+        { "ESPACO",          "Dash (atravessa ataques sem dano)" },
+        { "M",               "Mapa" },
+        { "ESC",             "Pausar" },
+        { "F1",              "Modo debug" },
+        { "F2",              "Trocar a aparencia do personagem" }
+    };
+
+    static const InstructionLine howToPlayLines[] = {
+        { nullptr, "Derrote inimigos para coletar ouro. O ouro NAO" },
+        { nullptr, "se perde ao morrer: gaste na arvore de status" },
+        { nullptr, "para comecar a proxima run mais forte." },
+        { nullptr, "" },
+        { nullptr, "Lobos derrapam antes de saltar. Essa freada e o" },
+        { nullptr, "aviso: use o dash para atravessar o bote." },
+        { nullptr, "" },
+        { nullptr, "A cada 100 zumbis mortos nasce um minotauro." },
+        { nullptr, "O primeiro deles larga o machado." }
+    };
+
+    static const InstructionLine progressionLines[] = {
+        { nullptr, "Todo inimigo morto larga orbes azuis de" },
+        { nullptr, "experiencia. Chegue perto para atrair e coletar." },
+        { nullptr, "" },
+        { nullptr, "Ao encher a barra da base da tela voce sobe de" },
+        { nullptr, "nivel e escolhe UMA de tres melhorias. Elas valem" },
+        { nullptr, "so para a run atual e somem quando ela acaba." },
+        { nullptr, "" },
+        { nullptr, "O que nao se perde e o ouro e a arvore de status:" },
+        { nullptr, "essa progressao fica salva entre as runs." }
+    };
+
+    const InstructionPage instructionPages[] = {
+        { "CONTROLES",  controlLines,     9 },
+        { "COMO JOGAR", howToPlayLines,   9 },
+        { "PROGRESSAO", progressionLines, 9 }
+    };
+    const int instructionPageCount = 3;
+    int instructionPage = 0;   // pagina aberta no momento
+
+    // Setas de troca de pagina, ladeando o indicador "1/3".
+    const Rectangle instructionsPrevButton = { 420.0f, 585.0f, 50.0f, 50.0f };
+    const Rectangle instructionsNextButton = { 810.0f, 585.0f, 50.0f, 50.0f };
     // De onde a tela de configuracoes foi aberta: e para ca que o VOLTAR e o ESC
     // devolvem o jogador. Evita precisar de um estado separado so para o menu.
     GameState settingsReturnState = PAUSED;
@@ -1399,6 +1664,50 @@ int main() {
 
         saveResetMessageTimer = 2.5f;
     };
+
+    // ---------------- TELA DE MELHORIA DE NIVEL ----------------
+    // Tres cartas lado a lado, centralizadas nos 1280x720.
+    const Rectangle levelUpCards[3] = {
+        { 160.0f, 200.0f, 300.0f, 300.0f },
+        { 490.0f, 200.0f, 300.0f, 300.0f },
+        { 820.0f, 200.0f, 300.0f, 300.0f }
+    };
+
+    // Fica abaixo das cartas e so responde depois que uma delas e marcada.
+    const Rectangle levelUpConfirmButton = { 490.0f, 538.0f, 300.0f, 54.0f };
+
+    // Sorteia 3 melhorias DISTINTAS entre as disponiveis e abre a tela. Nao
+    // mexe no worldTimeScale: o congelamento vem do proprio gameState, que e
+    // como a pausa ja funciona.
+    auto openLevelUpScreen = [&]() {
+        int pool[UPGRADE_COUNT];
+        int poolSize = 0;
+
+        for (int id = 0; id < UPGRADE_COUNT; id++) {
+            if (isUpgradeAvailable(id))
+                pool[poolSize++] = id;
+        }
+
+        for (int slot = 0; slot < 3; slot++) {
+            // As tres melhorias sem teto garantem poolSize >= 3. A guarda fica
+            // de pe mesmo assim: se um dia alguem puser teto nelas, a tela
+            // mostra menos cartas em vez de ler lixo do vetor.
+            if (poolSize == 0) {
+                GAME.levelUpChoices[slot] = -1;
+                continue;
+            }
+
+            uniform_int_distribution<int> ranPick(0, poolSize - 1);
+            const int picked = ranPick(gen);
+
+            GAME.levelUpChoices[slot] = pool[picked];
+            pool[picked] = pool[--poolSize];   // tira do pool: nao repete carta
+        }
+
+        GAME.levelUpSelected = -1;   // cada tela comeca sem nada marcado
+        GAME.gameState = LEVEL_UP;
+    };
+
     const float skillTreeZoom = 1.6f;
     Vector2 skillTreePan = { 0.0f, 0.0f };
     Vector2 skillTreeDragStart = { 0.0f, 0.0f };
@@ -1437,6 +1746,12 @@ int main() {
     // acertar um quadradinho de 26px com o mouse e chato.
     const Rectangle fullscreenBox = { 500.0f, 408.0f, 26.0f, 26.0f };
     const Rectangle fullscreenHitArea = { 495.0f, 403.0f, 290.0f, 36.0f };
+
+    // Caixa de "orbes de xp divididos". Marcada = muitos orbes de 1 xp;
+    // desmarcada = um orbe so com o valor inteiro, que pesa bem menos quando
+    // a tela enche de inimigo.
+    const Rectangle xpOrbModeBox = { 500.0f, 448.0f, 26.0f, 26.0f };
+    const Rectangle xpOrbModeHitArea = { 495.0f, 443.0f, 290.0f, 36.0f };
 
     player.body.collider.size =     { 32.0f, 64.0f };
     player.body.collider.offset =   { 0.0f, 24.0f };
@@ -1546,6 +1861,21 @@ int main() {
             playerTint
         );
 
+        // Brilho de level up, por cima do player. Os 32px da planilha sao
+        // ampliados ao tamanho do sprite do player, senao o efeito ficaria
+        // perdido no meio dele.
+        if (GAME.levelUpEffectPlaying) {
+            DrawTexturePro(
+                effectsSprites.levelUp,
+                (Rectangle){ GAME.levelUpEffectFrame * 32.0f, 0.0f, 32.0f, 32.0f },
+                (Rectangle){ player.body.position.x, player.body.position.y,
+                             levelUpEffectSize, levelUpEffectSize },
+                (Vector2){ levelUpEffectSize / 2.0f, levelUpEffectSize / 2.0f },
+                0.0f,
+                WHITE
+            );
+        }
+
         if (GAME.debugModeON) {
             DrawRectangleLinesEx(getHitbox(player.body.position, player.body.collider), 2.0f, ORANGE);
             DrawLine(player.body.position.x, player.body.position.y - 60,
@@ -1575,6 +1905,38 @@ int main() {
         GAME.normalZombiesKilled = 0;
         GAME.bossesSpawned = 0;
 
+        // ---------------- RESET DA PROGRESSAO DA RUN ----------------
+        // Toda run comeca no nivel 1, sem xp e sem nenhuma melhoria de nivel.
+        GAME.xpOrbs.clear();
+        GAME.playerLevel = 1;
+        GAME.runXp = 0;
+        GAME.pendingLevelUps = 0;
+        GAME.levelUpEffectPlaying = false;
+        GAME.levelUpEffectFrame = 0;
+        GAME.levelUpEffectTimer = 0.0f;
+
+        for (int id = 0; id < UPGRADE_COUNT; id++)
+            GAME.upgradeTaken[id] = 0;
+
+        // Ataque, defesa e velocidade voltam a ser SO o que a loja comprou: o
+        // applySkillLevels recalcula a partir dos niveis salvos, apagando
+        // qualquer ganho de nivel da run anterior.
+        applySkillLevels();
+
+        // Os demais nao passam pela loja, entao voltam ao valor de fabrica do
+        // struct - tirado de um Players novo em vez de numeros repetidos aqui,
+        // para nao sair de sincronia se os padroes mudarem.
+        const Players playerDefaults;
+        player.maxHealthPoints  = playerDefaults.maxHealthPoints;
+        player.attackDelay      = playerDefaults.attackDelay;
+        player.dashCooldown     = playerDefaults.dashCooldown;
+        player.projectileCount  = playerDefaults.projectileCount;
+        player.projectilePierce = playerDefaults.projectilePierce;
+        player.dashDamage       = playerDefaults.dashDamage;
+        player.lifeSteal        = playerDefaults.lifeSteal;
+        player.magnetScale      = playerDefaults.magnetScale;
+
+        // Depois do reset acima, senao a vida cheia seria a da run passada.
         player.healthPoints = player.maxHealthPoints;
         player.body.speed = (float)player.speed;
         player.body.position = GAME.world.Center;
@@ -1661,6 +2023,7 @@ int main() {
 
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
                 CheckCollisionPointRec(GetMousePosition(), instructionsButton)) {
+                instructionPage = 0;   // sempre abre na primeira pagina
                 GAME.gameState = INSTRUCTIONS;
             }
 
@@ -1690,10 +2053,31 @@ int main() {
         if (saveResetMessageTimer > 0.0f)
             saveResetMessageTimer -= GetFrameTime();   // aviso roda em tempo real
 
-        if (frameState == INSTRUCTIONS &&
-            IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-            CheckCollisionPointRec(GetMousePosition(), instructionsBackButton)) {
-            GAME.gameState = MENU;
+        if (frameState == INSTRUCTIONS) {
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+                CheckCollisionPointRec(GetMousePosition(), instructionsBackButton)) {
+                GAME.gameState = MENU;
+            }
+
+            // Troca de pagina pelo mouse ou pelas setas do teclado. O modulo
+            // com + instructionPageCount cobre o lado negativo: em C, -1 % 3
+            // da -1, e a pagina viraria indice invalido.
+            int pageStep = 0;
+
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (CheckCollisionPointRec(GetMousePosition(), instructionsPrevButton))
+                    pageStep = -1;
+                else if (CheckCollisionPointRec(GetMousePosition(), instructionsNextButton))
+                    pageStep = 1;
+            }
+
+            if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) pageStep = -1;
+            if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) pageStep = 1;
+
+            if (pageStep != 0) {
+                instructionPage =
+                    (instructionPage + pageStep + instructionPageCount) % instructionPageCount;
+            }
         }
 
         if (frameState == STATUS_TREE) {
@@ -1829,7 +2213,7 @@ int main() {
         if (frameState == SETTINGS &&
             IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
             CheckCollisionPointRec(GetMousePosition(), settingsBackButton)) {
-            saveSettings(musicVolume, fullscreenEnabled);
+            saveSettings(musicVolume, fullscreenEnabled, xpOrbMode);
             GAME.gameState = settingsReturnState;
         }
 
@@ -1854,7 +2238,17 @@ int main() {
             }
 
             // grava na hora: se o jogo fechar pelo X, a escolha nao se perde
-            saveSettings(musicVolume, fullscreenEnabled);
+            saveSettings(musicVolume, fullscreenEnabled, xpOrbMode);
+        }
+
+        // ---- CAIXA DE ORBES DE XP ----
+        // Muda so como o xp CAI; o total sorteado e o mesmo nos dois modos,
+        // entao trocar no meio da run nao altera o balanceamento.
+        if (frameState == SETTINGS &&
+            IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            CheckCollisionPointRec(GetMousePosition(), xpOrbModeHitArea)) {
+            xpOrbMode = (xpOrbMode == XP_ORBS_MANY) ? XP_ORBS_SINGLE : XP_ORBS_MANY;
+            saveSettings(musicVolume, fullscreenEnabled, xpOrbMode);
         }
 
         if (frameState == SETTINGS &&
@@ -1945,6 +2339,12 @@ int main() {
                 player.dashTimer = player.dashDuration;
                 player.dashCooldownTimer = player.dashCooldown + player.dashDuration;
 
+                // Comeca um dash novo: todo mundo volta a poder ser ferido por
+                // ele. Sem isto, quem ja foi atravessado uma vez ficaria imune
+                // a investida pelo resto da run.
+                for (Enemy& enemy : GAME.enemies)
+                    enemy.hitByCurrentDash = false;
+
                 // Imune do inicio ao fim do deslize, com uma folga curta
                 // depois: sem ela voce sai do dash colado no inimigo e toma
                 // dano no frame seguinte, o que parece roubo.
@@ -1983,6 +2383,28 @@ int main() {
 
                 playerDelta = Vector2Scale(player.dashDirection, step);
                 player.dashTimer -= playerDeltaTime;
+
+                // Investida: fere quem for atravessado durante o deslize. O
+                // hitByCurrentDash garante um golpe por inimigo por dash, em
+                // vez de um por frame de travessia.
+                if (player.dashDamage > 0) {
+                    const Rectangle dashBox =
+                        getHitbox(player.body.position, player.body.collider);
+
+                    for (Enemy& enemy : GAME.enemies) {
+                        if (enemy.enemyState == EnemyState::DYING || enemy.hitByCurrentDash)
+                            continue;
+
+                        const Rectangle enemyBox =
+                            getHitbox(enemy.body.position, enemy.body.collider);
+
+                        if (CheckCollisionRecs(dashBox, enemyBox)) {
+                            enemy.healthPoints -= player.dashDamage;
+                            enemy.hitFlashTimer = 0.12f;
+                            enemy.hitByCurrentDash = true;
+                        }
+                    }
+                }
 
                 setPlayerAnimation(PLAYER_RUN);   // sem sprite proprio de dash
             } else {
@@ -2058,8 +2480,69 @@ int main() {
             else if (GAME.gameState == PAUSED)
                 GAME.gameState = PLAYING;
             else if (GAME.gameState == SETTINGS) {
-                saveSettings(musicVolume, fullscreenEnabled);
+                saveSettings(musicVolume, fullscreenEnabled, xpOrbMode);
                 GAME.gameState = settingsReturnState;
+            }
+            // LEVEL_UP nao aparece nesta cadeia de proposito: com a tela de
+            // melhoria aberta o ESC nao faz nada, e o player e obrigado a
+            // escolher antes de poder pausar de novo.
+        }
+
+        // ---------------- EFEITO DE LEVEL UP ----------------
+        // Roda em TEMPO REAL e com o jogo seguindo normalmente: o player ainda
+        // anda, atira e pode levar dano enquanto o brilho toca. So quando a
+        // animacao acaba e que a tela de melhoria abre.
+        if (GAME.levelUpEffectPlaying) {
+            GAME.levelUpEffectTimer += GetFrameTime();
+
+            if (GAME.levelUpEffectTimer >= levelUpFrameDuration) {
+                GAME.levelUpEffectTimer -= levelUpFrameDuration;
+                GAME.levelUpEffectFrame++;
+
+                if (GAME.levelUpEffectFrame >= effectsSprites.levelUpFrames) {
+                    GAME.levelUpEffectPlaying = false;
+                    GAME.levelUpEffectFrame = 0;
+
+                    // So abre se a run ainda estiver de pe. Morrer durante o
+                    // brilho encerra a partida, e a tela de melhoria nao pode
+                    // subir por cima do game over.
+                    if (GAME.gameState == PLAYING && GAME.pendingLevelUps > 0)
+                        openLevelUpScreen();
+                }
+            }
+        }
+
+        // ---------------- ESCOLHA DA MELHORIA ----------------
+        // Dois passos: a carta so MARCA, e o botao de confirmar e quem aplica.
+        // Da para trocar de ideia quantas vezes quiser antes de confirmar.
+        if (frameState == LEVEL_UP && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            const Vector2 cardCursor = GetMousePosition();
+
+            for (int slot = 0; slot < 3; slot++) {
+                if (GAME.levelUpChoices[slot] < 0)
+                    continue;
+
+                if (CheckCollisionPointRec(cardCursor, levelUpCards[slot])) {
+                    GAME.levelUpSelected = slot;
+                    break;
+                }
+            }
+
+            // O botao so vale com uma carta marcada: sem isso, clicar nele
+            // antes de escolher leria levelUpChoices[-1].
+            if (GAME.levelUpSelected >= 0 &&
+                CheckCollisionPointRec(cardCursor, levelUpConfirmButton)) {
+                applyUpgrade(GAME.levelUpChoices[GAME.levelUpSelected]);
+                GAME.pendingLevelUps--;
+
+                // Dois niveis de uma vez: sorteia a proxima tela em vez de
+                // devolver o player ao jogo com uma escolha ainda na fila.
+                if (GAME.pendingLevelUps > 0) {
+                    openLevelUpScreen();
+                } else {
+                    GAME.levelUpSelected = -1;
+                    GAME.gameState = PLAYING;
+                }
             }
         }
 
@@ -2392,14 +2875,27 @@ int main() {
                 if (shotLength > 0.0f) {
                     shotDirection = Vector2Scale(shotDirection, 1.0f / shotLength);
 
-                    Projectile p;
-                    p.body.position = Vector2Add(player.body.position, player.projectileOffset);
-                    p.body.speed    = 10.0f;
-                    p.direction     = shotDirection;
-                    p.damage        = player.attackPower;   // upgrade de ataque entra aqui
-                    p.body.collider.offset = { 0, 0 };
-                    p.body.collider.size = { 10, 8 };
-                    GAME.projectiles.push_back(p);
+                    // Leque do tiro multiplo: com uma bala so ela sai reta na
+                    // mira; com mais, elas se abrem simetricamente em volta
+                    // dela, entao o centro do leque e sempre o cursor.
+                    const float shotSpreadStep = 9.0f;   // graus entre uma bala e a seguinte
+                    const float firstShotAngle =
+                        -shotSpreadStep * (player.projectileCount - 1) / 2.0f;
+
+                    for (int shot = 0; shot < player.projectileCount; shot++) {
+                        Projectile p;
+                        p.body.position = Vector2Add(player.body.position, player.projectileOffset);
+                        p.body.speed    = 10.0f;
+                        p.direction     = Vector2Rotate(shotDirection,
+                            (firstShotAngle + shotSpreadStep * shot) * DEG2RAD);
+                        p.damage        = player.attackPower;   // upgrade de ataque entra aqui
+                        // life ja era o contador de quantos inimigos a bala
+                        // aguenta antes de sumir: o perfurante so soma nele.
+                        p.life          = 1 + player.projectilePierce;
+                        p.body.collider.offset = { 0, 0 };
+                        p.body.collider.size = { 10, 8 };
+                        GAME.projectiles.push_back(p);
+                    }
                 }
             }
 
@@ -2584,6 +3080,61 @@ int main() {
                         drop.value = ranValue(gen);
                         GAME.goldDrops.push_back(drop);
                     }
+
+                    // ---------------- DROP DE EXPERIENCIA ----------------
+                    // Ao contrario do ouro, xp cai de TODO inimigo: e o recurso
+                    // que move a progressao da run, entao nao pode depender de
+                    // sorte para aparecer.
+                    const XpReward reward = getEnemyXpReward(enemy.type);
+                    uniform_int_distribution<int> ranXp(reward.min, reward.max);
+                    const int xpDropped = ranXp(gen);
+
+                    const Vector2 xpOrigin =
+                        Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f });
+
+                    // No modo "muitos" o valor vira varios orbes de 1 xp
+                    // espalhados. Dois tetos seguram o custo: um por inimigo e
+                    // um global - acima do global ate o chefe vira orbe unico,
+                    // senao matar tres minotauros encheria a tela de uma vez.
+                    const bool asManyOrbs =
+                        xpOrbMode == XP_ORBS_MANY &&
+                        (int)GAME.xpOrbs.size() < xpOrbsActiveCap;
+
+                    if (asManyOrbs) {
+                        int orbCount = xpDropped;
+                        if (orbCount > xpOrbsPerDropCap)
+                            orbCount = xpOrbsPerDropCap;
+                        if (orbCount < 1)
+                            orbCount = 1;   // guarda a divisao abaixo se o xp for ajustado para 0
+
+                        uniform_real_distribution<float> ranSpread(-18.0f, 18.0f);
+
+                        for (int orb = 0; orb < orbCount; orb++) {
+                            XpOrb xp;
+                            xp.position = Vector2Add(xpOrigin,
+                                (Vector2){ ranSpread(gen), ranSpread(gen) });
+
+                            // O valor total e dividido entre os orbes, com o
+                            // resto nos primeiros: assim a soma bate exatamente
+                            // com o sorteado, mesmo batendo no teto de orbes.
+                            xp.value = xpDropped / orbCount + (orb < xpDropped % orbCount ? 1 : 0);
+                            GAME.xpOrbs.push_back(xp);
+                        }
+                    } else {
+                        XpOrb xp;
+                        xp.position = xpOrigin;
+                        xp.value = xpDropped;
+                        GAME.xpOrbs.push_back(xp);
+                    }
+
+                    // Roubo de vida: cura por inimigo morto, nao por acerto,
+                    // senao o perfurante multiplicaria a cura num tiro so.
+                    if (player.lifeSteal > 0 && player.healthPoints > 0) {
+                        player.healthPoints += player.lifeSteal;
+
+                        if (player.healthPoints > player.maxHealthPoints)
+                            player.healthPoints = player.maxHealthPoints;
+                    }
                 }
 
                 if (enemy.enemyState == EnemyState::DYING &&
@@ -2621,7 +3172,7 @@ int main() {
                     float distance = Vector2Distance(drop.position, playerCenter);
                     bool collected = distance <= goldPickupRadius;
 
-                    if (!collected && distance <= goldMagnetRadius) {
+                    if (!collected && distance <= goldMagnetRadius * player.magnetScale) {
                         if (drop.pullSpeed < goldPullSpeedStart)
                             drop.pullSpeed = goldPullSpeedStart;
 
@@ -2647,6 +3198,58 @@ int main() {
                         GAME.runGold += drop.value;
                         GAME.goldDrops.erase(GAME.goldDrops.begin() + i);
                     }
+                }
+
+                // ---------------- XP NO CHAO ----------------
+                // Mesma mecanica do ouro, com ima um pouco maior e puxada mais
+                // forte, porque orbe de xp aparece muito mais.
+                for (int i = (int)GAME.xpOrbs.size() - 1; i >= 0; i--) {
+                    XpOrb& orb = GAME.xpOrbs[i];
+
+                    orb.bobTimer += getWorldDeltaTime();
+
+                    float distance = Vector2Distance(orb.position, playerCenter);
+                    bool collected = distance <= xpPickupRadius;
+
+                    if (!collected && distance <= xpMagnetRadius * player.magnetScale) {
+                        if (orb.pullSpeed < xpPullSpeedStart)
+                            orb.pullSpeed = xpPullSpeedStart;
+
+                        orb.pullSpeed += xpPullAcceleration * getWorldDeltaTime();
+
+                        float step = orb.pullSpeed * getWorldDeltaTime();
+
+                        if (step >= distance) {
+                            // o passo passaria do player: coleta em vez de atravessar
+                            collected = true;
+                        } else {
+                            Vector2 toPlayer = Vector2Normalize(
+                                Vector2Subtract(playerCenter, orb.position));
+                            orb.position = Vector2Add(orb.position, Vector2Scale(toPlayer, step));
+                        }
+                    } else if (!collected) {
+                        orb.pullSpeed = 0.0f;   // saiu do alcance: para e volta a esperar
+                    }
+
+                    if (collected) {
+                        GAME.runXp += orb.value;
+                        GAME.xpOrbs.erase(GAME.xpOrbs.begin() + i);
+                    }
+                }
+
+                // Um orbe de chefe pode valer mais de um nivel de uma vez, por
+                // isso while e nao if: cada nivel passado vira uma escolha de
+                // melhoria na fila, e nenhuma se perde.
+                while (GAME.runXp >= xpToNextLevel(GAME.playerLevel)) {
+                    GAME.runXp -= xpToNextLevel(GAME.playerLevel);
+                    GAME.playerLevel++;
+                    GAME.pendingLevelUps++;
+
+                    // Reinicia o efeito do zero. Subir dois niveis junto toca a
+                    // animacao uma vez so, e nao duas sobrepostas.
+                    GAME.levelUpEffectPlaying = true;
+                    GAME.levelUpEffectFrame = 0;
+                    GAME.levelUpEffectTimer = 0.0f;
                 }
 
                 for (int i = (int)GAME.axeDrops.size() - 1; i >= 0; i--) {
@@ -2802,28 +3405,53 @@ int main() {
                     (int)GAME.screen.Center.x - MeasureText("INSTRUCOES", 36) / 2,
                     (int)instructionsPanel.y + 20, 36, WHITE);
 
-                // ---- controles, em duas colunas ----
-                DrawText("CONTROLES", (int)instructionsPanel.x + 60,
-                    (int)instructionsPanel.y + 72, 24, GOLD);
+                // ---- conteudo da pagina aberta ----
+                const InstructionPage& page = instructionPages[instructionPage];
 
-                for (int i = 0; i < controlCount; i++) {
-                    int lineY = (int)instructionsPanel.y + 106 + i * 24;
+                DrawText(page.title, (int)instructionsPanel.x + 60,
+                    (int)instructionsPanel.y + 80, 26, GOLD);
 
-                    DrawText(controlKeys[i], (int)instructionsPanel.x + 70, lineY, 20, LIGHTGRAY);
-                    DrawText(controlActions[i], (int)instructionsPanel.x + 290, lineY, 20, WHITE);
+                for (int i = 0; i < page.lineCount; i++) {
+                    const int lineY = (int)instructionsPanel.y + 128 + i * 30;
+                    const InstructionLine& line = page.lines[i];
+
+                    if (line.key == nullptr) {
+                        // linha corrida: ocupa a largura toda do painel
+                        DrawText(line.text, (int)instructionsPanel.x + 70, lineY, 19, LIGHTGRAY);
+                    } else {
+                        // duas colunas: tecla a esquerda, o que ela faz a direita
+                        DrawText(line.key, (int)instructionsPanel.x + 70, lineY, 19, LIGHTGRAY);
+                        DrawText(line.text, (int)instructionsPanel.x + 290, lineY, 19, WHITE);
+                    }
                 }
 
-                // ---- como jogar ----
-                DrawText("COMO JOGAR", (int)instructionsPanel.x + 60,
-                    (int)instructionsPanel.y + 390, 24, GOLD);
+                // ---- paginacao ----
+                const Vector2 pageCursor = GetMousePosition();
+                const char* pageLabel =
+                    TextFormat("%d / %d", instructionPage + 1, instructionPageCount);
 
-                for (int i = 0; i < howToPlayCount; i++) {
-                    DrawText(howToPlayLines[i], (int)instructionsPanel.x + 70,
-                        (int)instructionsPanel.y + 424 + i * 23, 18, LIGHTGRAY);
+                DrawText(pageLabel,
+                    (int)GAME.screen.Center.x - MeasureText(pageLabel, 20) / 2,
+                    (int)instructionsPanel.y + 480, 20, Fade(WHITE, 0.7f));
+
+                const Rectangle pageArrows[2] =
+                    { instructionsPrevButton, instructionsNextButton };
+                const char* arrowGlyphs[2] = { "<", ">" };
+
+                for (int side = 0; side < 2; side++) {
+                    const bool arrowHovered =
+                        CheckCollisionPointRec(pageCursor, pageArrows[side]);
+
+                    DrawRectangleRec(pageArrows[side], arrowHovered ? BLUE : DARKBLUE);
+                    DrawRectangleLinesEx(pageArrows[side], 2.0f, WHITE);
+                    DrawText(arrowGlyphs[side],
+                        (int)(pageArrows[side].x + pageArrows[side].width / 2.0f) -
+                            MeasureText(arrowGlyphs[side], 24) / 2,
+                        (int)pageArrows[side].y + 13, 24, WHITE);
                 }
 
                 bool backHovered =
-                    CheckCollisionPointRec(GetMousePosition(), instructionsBackButton);
+                    CheckCollisionPointRec(pageCursor, instructionsBackButton);
                 DrawRectangleRec(instructionsBackButton, backHovered ? BLUE : DARKBLUE);
                 DrawRectangleLinesEx(instructionsBackButton, 2.0f, WHITE);
                 DrawText("VOLTAR",
@@ -3047,8 +3675,8 @@ int main() {
 
                     const bool drawEntities =
                         GAME.gameState == PLAYING || GAME.gameState == PAUSED ||
-                        GAME.gameState == SETTINGS || GAME.gameState == PLAYER_DYING ||
-                        GAME.gameState == GAME_OVER;
+                        GAME.gameState == SETTINGS || GAME.gameState == LEVEL_UP ||
+                        GAME.gameState == PLAYER_DYING || GAME.gameState == GAME_OVER;
 
                     // ---- OURO NO CHAO (PLACEHOLDER: quadrado amarelo) ----
                     // Tambem e chao: fica embaixo das entidades.
@@ -3075,7 +3703,21 @@ int main() {
 
                             if (GAME.debugModeON)
                                 DrawCircleLines((int)drop.position.x, (int)drop.position.y,
-                                    goldMagnetRadius, YELLOW);
+                                    goldMagnetRadius * player.magnetScale, YELLOW);
+                        }
+                    }
+
+                    // ---- XP NO CHAO (PLACEHOLDER: quadradinho ciano) ----
+                    // Trocar este bloco por um DrawTexturePro quando o sprite
+                    // do orbe existir, igual ao que foi feito com a moeda.
+                    if (drawEntities) {
+                        for (const XpOrb& orb : GAME.xpOrbs) {
+                            float bob = sinf(orb.bobTimer * 5.0f) * 1.5f;
+                            int orbX = (int)(orb.position.x - xpOrbSize / 2.0f);
+                            int orbY = (int)(orb.position.y - xpOrbSize / 2.0f + bob);
+
+                            DrawRectangle(orbX, orbY, (int)xpOrbSize, (int)xpOrbSize, SKYBLUE);
+                            DrawRectangleLines(orbX, orbY, (int)xpOrbSize, (int)xpOrbSize, DARKBLUE);
                         }
                     }
 
@@ -3385,6 +4027,29 @@ int main() {
                     DrawText("TELA CHEIA",
                         (int)fullscreenBox.x + 40, (int)fullscreenBox.y + 4, 22, WHITE);
 
+                    // ---- caixa de orbes de xp ----
+                    bool xpOrbModeHovered =
+                        CheckCollisionPointRec(settingsCursor, xpOrbModeHitArea);
+
+                    DrawRectangleRec(xpOrbModeBox, xpOrbModeHovered ? GRAY : DARKGRAY);
+                    DrawRectangleLinesEx(xpOrbModeBox, 2.0f, WHITE);
+
+                    if (xpOrbMode == XP_ORBS_MANY) {
+                        DrawLineEx(
+                            (Vector2){ xpOrbModeBox.x + 5.0f, xpOrbModeBox.y + 13.0f },
+                            (Vector2){ xpOrbModeBox.x + 11.0f, xpOrbModeBox.y + 19.0f },
+                            3.0f, GREEN);
+                        DrawLineEx(
+                            (Vector2){ xpOrbModeBox.x + 11.0f, xpOrbModeBox.y + 19.0f },
+                            (Vector2){ xpOrbModeBox.x + 21.0f, xpOrbModeBox.y + 7.0f },
+                            3.0f, GREEN);
+                    }
+
+                    DrawText("ORBES DE XP DIVIDIDOS",
+                        (int)xpOrbModeBox.x + 40, (int)xpOrbModeBox.y + 4, 22, WHITE);
+                    DrawText("desmarque se o fps cair com muito inimigo",
+                        (int)xpOrbModeBox.x, (int)xpOrbModeBox.y + 32, 14, Fade(WHITE, 0.55f));
+
                     const Vector2 mousePosition = GetMousePosition();
                     bool hovered = CheckCollisionPointRec(mousePosition, settingsBackButton);
                     DrawRectangleRec(settingsBackButton, hovered ? BLUE : DARKBLUE);
@@ -3396,6 +4061,128 @@ int main() {
                         520, 590, 18, LIGHTGRAY);
                 }
             }
+            // ---------------- TELA DE MELHORIA DE NIVEL ----------------
+            // Sobe por cima do mundo congelado. Nao tem botao de fechar nem
+            // sai no ESC: escolher uma das cartas e a unica saida.
+            if (GAME.gameState == LEVEL_UP) {
+                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, Fade(BLACK, 0.75f));
+
+                const char* levelText = TextFormat("NIVEL %d", GAME.playerLevel);
+                DrawText(levelText,
+                    (int)GAME.screen.Center.x - MeasureText(levelText, 54) / 2,
+                    90, 54, SKYBLUE);
+
+                const char* subtitle = "ESCOLHA UMA MELHORIA";
+                DrawText(subtitle,
+                    (int)GAME.screen.Center.x - MeasureText(subtitle, 24) / 2,
+                    160, 24, WHITE);
+
+                const Vector2 cardCursor = GetMousePosition();
+
+                for (int slot = 0; slot < 3; slot++) {
+                    const int choice = GAME.levelUpChoices[slot];
+
+                    if (choice < 0)
+                        continue;
+
+                    const Rectangle card = levelUpCards[slot];
+                    const bool cardHovered = CheckCollisionPointRec(cardCursor, card);
+                    const bool cardSelected = GAME.levelUpSelected == slot;
+
+                    // A marcada ganha borda dourada e grossa; o hover e so um
+                    // realce mais fraco, para os dois estados nao se confundirem.
+                    DrawRectangleRec(card,
+                        cardSelected ? Fade(GOLD, 0.18f)
+                                     : (cardHovered ? DARKGRAY : Fade(DARKGRAY, 0.75f)));
+                    DrawRectangleLinesEx(card,
+                        cardSelected ? 5.0f : (cardHovered ? 3.0f : 2.0f),
+                        cardSelected ? GOLD : (cardHovered ? SKYBLUE : WHITE));
+
+                    const char* name = UPGRADES[choice].name;
+                    DrawText(name,
+                        (int)(card.x + card.width / 2.0f) - MeasureText(name, 26) / 2,
+                        (int)card.y + 40, 26, GOLD);
+
+                    // A descricao e quebrada em duas linhas no espaco: carta de
+                    // 300px nao cabe as frases maiores numa linha so.
+                    const char* description = UPGRADES[choice].description;
+                    int breakAt = -1;
+
+                    if (MeasureText(description, 18) > (int)card.width - 30) {
+                        const int middle = (int)strlen(description) / 2;
+
+                        for (int offset = 0; offset < middle; offset++) {
+                            if (description[middle + offset] == ' ') { breakAt = middle + offset; break; }
+                            if (description[middle - offset] == ' ') { breakAt = middle - offset; break; }
+                        }
+                    }
+
+                    if (breakAt < 0) {
+                        DrawText(description,
+                            (int)(card.x + card.width / 2.0f) - MeasureText(description, 18) / 2,
+                            (int)card.y + 110, 18, LIGHTGRAY);
+                    } else {
+                        char firstLine[128] = { 0 };
+                        const int firstLength =
+                            breakAt < (int)sizeof(firstLine) - 1 ? breakAt : (int)sizeof(firstLine) - 1;
+
+                        memcpy(firstLine, description, firstLength);
+
+                        DrawText(firstLine,
+                            (int)(card.x + card.width / 2.0f) - MeasureText(firstLine, 18) / 2,
+                            (int)card.y + 110, 18, LIGHTGRAY);
+                        DrawText(description + breakAt + 1,
+                            (int)(card.x + card.width / 2.0f) -
+                                MeasureText(description + breakAt + 1, 18) / 2,
+                            (int)card.y + 136, 18, LIGHTGRAY);
+                    }
+
+                    // Quantas vezes esta melhoria ja foi pega nesta run, para o
+                    // player saber o que esta empilhando.
+                    if (GAME.upgradeTaken[choice] > 0) {
+                        const char* stack = TextFormat("ja pego %dx", GAME.upgradeTaken[choice]);
+                        DrawText(stack,
+                            (int)(card.x + card.width / 2.0f) - MeasureText(stack, 16) / 2,
+                            (int)(card.y + card.height) - 40, 16, Fade(WHITE, 0.6f));
+                    }
+                }
+
+                // ---- botao de confirmar ----
+                // Cinza e inerte enquanto nada esta marcado; verde e clicavel
+                // assim que uma carta e escolhida.
+                {
+                    const bool confirmReady = GAME.levelUpSelected >= 0;
+                    const bool confirmHovered = confirmReady &&
+                        CheckCollisionPointRec(cardCursor, levelUpConfirmButton);
+
+                    DrawRectangleRec(levelUpConfirmButton,
+                        confirmReady ? (confirmHovered ? LIME : DARKGREEN)
+                                     : Fade(DARKGRAY, 0.6f));
+                    DrawRectangleLinesEx(levelUpConfirmButton, 2.0f,
+                        confirmReady ? WHITE : Fade(WHITE, 0.3f));
+
+                    const char* confirmText =
+                        confirmReady ? "CONFIRMAR" : "ESCOLHA UMA CARTA";
+                    const int confirmSize = 22;
+
+                    DrawText(confirmText,
+                        (int)(levelUpConfirmButton.x + levelUpConfirmButton.width / 2.0f) -
+                            MeasureText(confirmText, confirmSize) / 2,
+                        (int)levelUpConfirmButton.y + 16, confirmSize,
+                        confirmReady ? WHITE : Fade(WHITE, 0.45f));
+                }
+
+                // Avisa que ainda vem mais escolha, senao o player estranha a
+                // tela reabrir sozinha depois de confirmar.
+                if (GAME.pendingLevelUps > 1) {
+                    const char* queued =
+                        TextFormat("+%d nivel(is) na fila", GAME.pendingLevelUps - 1);
+                    DrawText(queued,
+                        (int)GAME.screen.Center.x - MeasureText(queued, 20) / 2,
+                        610, 20, Fade(SKYBLUE, 0.8f));
+                }
+            }
+
             if (GAME.gameState == GAME_OVER) {
                 // escurecimento e menu entram juntos, em fade, sobre o mundo congelado
                 float fade = Clamp(gameOverFadeTimer / gameOverFadeDuration, 0.0f, 1.0f);
@@ -3467,6 +4254,53 @@ int main() {
                     WHITE
                 );
                 DrawText(TextFormat("%d", GAME.runGold), 48, 53, 22, GOLD);
+
+                // ---- NIVEL E BARRA DE XP ----
+                // Atravessa a base da tela de ponta a ponta. O nivel fica na
+                // ponta esquerda e o quanto falta na direita, com a barra
+                // ocupando o vao entre os dois.
+                {
+                    const int xpNeeded = xpToNextLevel(GAME.playerLevel);
+                    const float xpProgress = xpNeeded > 0
+                        ? Clamp((float)GAME.runXp / (float)xpNeeded, 0.0f, 1.0f)
+                        : 0.0f;
+
+                    const char* levelLabel = TextFormat("NV %d", GAME.playerLevel);
+                    const char* xpLabel = TextFormat("%d/%d", GAME.runXp, xpNeeded);
+                    const int xpLabelSize = 16;
+
+                    const float xpBarHeight = 8.0f;
+                    const float xpBarMargin = 16.0f;   // respiro das bordas da tela
+                    const float xpBarBottom = 14.0f;   // altura da barra acima da borda
+
+                    // O vao da barra comeca depois do texto da esquerda e
+                    // termina antes do da direita, entao nenhum dos dois e
+                    // coberto por mais largo que o numero fique.
+                    const float xpBarLeft = xpBarMargin +
+                        MeasureText(levelLabel, xpLabelSize) + 12.0f;
+                    const float xpBarRight = GAME.screen.Width - xpBarMargin -
+                        MeasureText(xpLabel, xpLabelSize) - 12.0f;
+
+                    const Rectangle xpBar = {
+                        xpBarLeft,
+                        GAME.screen.Height - xpBarBottom - xpBarHeight,
+                        xpBarRight - xpBarLeft,
+                        xpBarHeight
+                    };
+
+                    const int xpTextY = (int)(xpBar.y + xpBar.height / 2.0f) - xpLabelSize / 2;
+
+                    DrawText(levelLabel, (int)xpBarMargin, xpTextY, xpLabelSize, SKYBLUE);
+                    DrawText(xpLabel,
+                        GAME.screen.Width - (int)xpBarMargin - MeasureText(xpLabel, xpLabelSize),
+                        xpTextY, xpLabelSize, Fade(WHITE, 0.7f));
+
+                    DrawRectangleRec(xpBar, Fade(BLACK, 0.55f));
+                    DrawRectangle((int)xpBar.x, (int)xpBar.y,
+                        (int)(xpBar.width * xpProgress), (int)xpBar.height, SKYBLUE);
+                    DrawRectangleLinesEx(xpBar, 1.0f, Fade(WHITE, 0.35f));
+                }
+
                 if (GAME.debugModeON) {
                     if (GAME.gameState == PLAYING)
                         DrawLineV(Vector2Add(GAME.screen.Center, player.projectileOffset), mouseScreen, RED);
@@ -3507,7 +4341,7 @@ int main() {
 
     // De-Initialization
     //--------------------------------------------------------------------------------------
-    saveSettings(musicVolume, fullscreenEnabled);   // garante o volume salvo mesmo fechando pelo X
+    saveSettings(musicVolume, fullscreenEnabled, xpOrbMode);   // garante o volume salvo mesmo fechando pelo X
     saveGame();                     // ouro e niveis da arvore, mesmo fechando pelo X
 
     UnloadRenderTexture(screenTarget);
@@ -3555,15 +4389,15 @@ int main() {
     UnloadTexture(minotaur3Sprites.attack);
     UnloadTexture(minotaur3Sprites.dead);
 
-    UnloadTexture(propSprites.bush);
-    UnloadTexture(propSprites.rock);
-    UnloadTexture(propSprites.tree1);
-    UnloadTexture(propSprites.tree2);
+    // (o bloco repetido de UnloadTexture dos props saiu daqui: eles ja sao
+    //  descarregados mais acima, e descarregar o mesmo id duas vezes e o
+    //  mesmo problema que o comentario do lobo evita logo abaixo)
 
     UnloadTexture(effectsSprites.coin);
     UnloadTexture(effectsSprites.axe);
     UnloadTexture(effectsSprites.hitSpark);
     UnloadTexture(effectsSprites.dashTrail);
+    UnloadTexture(effectsSprites.levelUp);
 
     // O lobo nao tem Dead.png: wolfSprites.dead aponta para a MESMA textura do
     // idle. Descarregar os dois daria UnloadTexture duas vezes no mesmo id.
