@@ -1,0 +1,177 @@
+#pragma once
+
+// ============================================================================
+//  PROGRESSAO DA RUN: EXPERIENCIA, NIVEL E MELHORIAS
+// ============================================================================
+// Tudo aqui vale SO pela partida atual. O que o player compra na arvore de
+// status e progressao permanente e fica no main.cpp / save.txt.
+//
+// Para acrescentar uma melhoria nova sao tres passos, todos neste par de
+// arquivos:
+//   1. um nome novo no enum UpgradeId, antes de UPGRADE_COUNT;
+//   2. a linha correspondente em UPGRADES (runProgression.cpp), NA MESMA ORDEM;
+//   3. o case dela em applyUpgrade (runProgression.cpp).
+// Se ela so fizer sentido em certas condicoes, acrescente tambem a regra em
+// isUpgradeAvailable.
+// ============================================================================
+
+#include "raylib.h"
+#include <random>
+#include <vector>
+
+// Tipos de inimigo. Mora aqui porque a tabela de xp e indexada por eles, e
+// tanto o main quanto esta progressao precisam do enum.
+enum EnemyType { ZOMBIE, WOLF, MINOTAUR_1, MINOTAUR_2, MINOTAUR_3 };
+
+// Como o xp cai do inimigo. O player escolhe nas configuracoes: muitos orbes
+// de 1 xp ficam melhor de ver, mas pesam quando a tela enche.
+enum XpOrbMode { XP_ORBS_MANY, XP_ORBS_SINGLE };
+
+// Melhorias que podem ser sorteadas ao subir de nivel. A ordem aqui e a mesma
+// da tabela UPGRADES: as duas sao indexadas pelo mesmo numero, entao mexer
+// numa exige mexer na outra.
+enum UpgradeId {
+    UP_DAMAGE, UP_MAX_HEALTH, UP_DEFENSE, UP_SPEED,
+    UP_FIRE_RATE, UP_DASH_COOLDOWN, UP_MAGNET, UP_HEAL,
+    UP_MULTISHOT, UP_PIERCE, UP_DASH_DAMAGE, UP_LIFESTEAL,
+    UPGRADE_COUNT
+};
+
+// Orbe de experiencia largado por um inimigo morto. Usa a mesma mecanica do
+// ouro: fica parado ate o player entrar no raio do ima, e dai e puxado
+// acelerando ate encostar.
+struct XpOrb {
+    Vector2 position = { 0, 0 };
+    int value = 1;
+    float bobTimer = 0.0f;    // balancinho vertical, puramente visual
+    float pullSpeed = 0.0f;   // velocidade atual da atracao
+};
+
+struct XpReward { int min; int max; };
+
+struct Upgrade {
+    const char* name;
+    const char* description;
+    int maxTimes;   // 0 = sem limite
+};
+
+// ---------------------------------------------------------------------------
+//  STATS DO PLAYER QUE AS MELHORIAS MEXEM
+// ---------------------------------------------------------------------------
+// O struct Players do main herda deste, entao continua se escrevendo
+// player.attackPower, player.dashCooldown e por ai vai. A vantagem e que o
+// applyUpgrade pode receber so esta parte, sem conhecer o Players inteiro
+// (que depende de camera, sprites, animacao e do resto do jogo).
+struct PlayerRunStats {
+    int healthPoints = 100;
+    int maxHealthPoints = 100;   // vida cheia, usada para restaurar no inicio de cada run
+    int speed = 5;
+    int attackPower = 10;
+    int defense = 0;
+
+    // Cadencia de tiro: attackDelay e o intervalo minimo entre dois disparos.
+    float attackDelay = 1.0f;
+    float dashCooldown = 5.0f;   // espera entre um dash e o proximo
+
+    // Estes nascem e morrem na run: nenhum deles passa pela arvore de status.
+    int projectileCount = 1;     // balas por disparo (leque)
+    int projectilePierce = 0;    // inimigos a mais que a bala atravessa
+    int dashDamage = 0;          // dano ao atravessar um inimigo dashando (0 = desligado)
+    int lifeSteal = 0;           // vida recuperada por inimigo morto
+    float magnetScale = 1.0f;    // multiplicador do raio do ima de coleta
+};
+
+// ---------------------------------------------------------------------------
+//  ESTADO DE XP E NIVEL DA RUN
+// ---------------------------------------------------------------------------
+struct RunProgress {
+    std::vector<XpOrb> orbs;
+
+    int level = 1;
+    int xp = 0;                // xp acumulado rumo ao proximo nivel
+    int pendingLevelUps = 0;   // niveis subidos ainda sem melhoria escolhida
+
+    // Brilho de level up tocando sobre o player. Enquanto toca, o jogo segue
+    // rodando; a tela de melhoria so abre quando a animacao termina.
+    bool effectPlaying = false;
+    int effectFrame = 0;
+    float effectTimer = 0.0f;
+
+    // As 3 opcoes sorteadas, como indices da tabela UPGRADES. -1 = vazio.
+    int choices[3] = { -1, -1, -1 };
+
+    // Qual das 3 cartas esta marcada (0..2), ou -1 se nenhuma. O clique na
+    // carta so marca; quem aplica a melhoria e o botao de confirmar.
+    int selected = -1;
+
+    // Quantas vezes cada melhoria ja foi pega NESTA run, para respeitar o teto
+    // de cada uma no sorteio.
+    int upgradeTaken[UPGRADE_COUNT] = { 0 };
+
+    void reset();
+};
+
+// ---------------------------------------------------------------------------
+//  AJUSTES DE BALANCEAMENTO
+// ---------------------------------------------------------------------------
+// Pisos: abaixo disto a melhoria deixaria de ter efeito util, entao ela para
+// de ser oferecida em vez de virar uma carta morta no sorteio.
+inline constexpr float attackDelayFloor  = 0.08f;   // teto pratico de cadencia de tiro
+inline constexpr float dashCooldownFloor = 1.2f;
+
+// Curva de nivel: o xp pedido cresce ~28% a cada nivel. Com o zumbi valendo de
+// 3 a 6, o nivel 2 sai com ~5 zumbis e o 10 com ~213 acumulados - rapido no
+// comeco da run e cada vez mais espacado.
+inline constexpr float xpBaseRequirement   = 25.0f;
+inline constexpr float xpRequirementGrowth = 1.28f;
+
+// Coleta dos orbes. O ima e maior e puxa mais forte que o do ouro, porque orbe
+// de xp aparece muito mais.
+inline constexpr float xpMagnetRadius     = 130.0f;
+inline constexpr float xpPickupRadius     = 18.0f;
+inline constexpr float xpPullSpeedStart   = 80.0f;
+inline constexpr float xpPullAcceleration = 1100.0f;
+inline constexpr float xpOrbSize          = 7.0f;   // PLACEHOLDER: lado do quadradinho ciano
+
+// Tetos de custo do modo "muitos orbes": um por inimigo e um global. Acima do
+// global ate o chefe larga orbe unico, senao matar tres minotauros encheria a
+// tela de uma vez.
+inline constexpr int xpOrbsPerDropCap = 12;
+inline constexpr int xpOrbsActiveCap  = 400;
+
+inline constexpr float levelUpFrameDuration = 0.07f;   // 8 frames em ~0,56s
+inline constexpr float levelUpEffectSize    = 128.0f;  // 32px da planilha no tamanho do player
+
+// A tabela mora no .cpp: e la que se mexe para acrescentar melhoria.
+extern const Upgrade UPGRADES[UPGRADE_COUNT];
+
+// ---------------------------------------------------------------------------
+//  FUNCOES
+// ---------------------------------------------------------------------------
+
+// Quanto xp este tipo de inimigo larga (faixa sorteavel).
+XpReward getEnemyXpReward(EnemyType type);
+
+// Xp necessario para sair do nivel informado.
+int xpToNextLevel(int level);
+
+// Monta os orbes que um inimigo morto larga em `origin`, no modo escolhido.
+void spawnXpOrbs(RunProgress& run, EnemyType type, Vector2 origin,
+                 XpOrbMode mode, std::mt19937& gen);
+
+// Soma xp e sobe quantos niveis couberem (um orbe de chefe pode valer mais de
+// um de uma vez). Cada nivel vira uma escolha de melhoria na fila. Devolve
+// quantos niveis subiu.
+int grantXp(RunProgress& run, int amount);
+
+// Uma melhoria so entra no sorteio se ainda fizer diferenca: curar com a vida
+// cheia ou reduzir uma cadencia que ja bateu o piso seria carta desperdicada.
+bool isUpgradeAvailable(int id, const PlayerRunStats& stats, const RunProgress& run);
+
+// Sorteia 3 melhorias DISTINTAS entre as disponiveis e zera a marcacao.
+void rollUpgradeChoices(RunProgress& run, const PlayerRunStats& stats, std::mt19937& gen);
+
+// Aplica a melhoria e conta que ela foi pega.
+// Nao mexe em body.speed: quem chama sincroniza, porque o corpo que anda e do
+// Players e nao desta parte.
+void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run);

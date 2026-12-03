@@ -3,6 +3,7 @@
 #include "debug.h"
 #include "skillTreeDescriptions.h"
 #include "worldGeneration.h"
+#include "runProgression.h"   // xp, nivel e melhorias da run
 #include <algorithm>   // sort, para a ordenacao por Y do desenho
 #include <math.h>
 #include <stdio.h>   // sscanf, para ler o settings.txt; remove, para apagar o save
@@ -19,27 +20,15 @@ mt19937 gen{};
 //-----------------------------------------------------------------------------------------
 // ENUMS
 enum PlayerSkin { KITSUNE, GANGSTER, SOLDIER};
-enum EnemyType { ZOMBIE, WOLF, MINOTAUR_1, MINOTAUR_2, MINOTAUR_3 };
 enum PlayerAnimation { PLAYER_RUN, PLAYER_IDLE, PLAYER_ATTACK, PLAYER_DEAD};
+
+// EnemyType, XpOrbMode e UpgradeId vivem em runProgression.h: sao a chave das
+// tabelas de xp e de melhorias.
 
 // LEVEL_UP e a tela das 3 melhorias. Ela NAO esta na cadeia do ESC de
 // proposito: o player e obrigado a escolher uma antes de poder pausar de novo.
 enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, LEVEL_UP, PLAYER_DYING, GAME_OVER };
 
-// Melhorias que podem ser sorteadas ao subir de nivel. A ordem aqui e a mesma
-// da tabela UPGRADES la embaixo: as duas sao indexadas pelo mesmo numero,
-// entao mexer numa exige mexer na outra. Fica aqui em cima, e nao junto da
-// tabela, porque o GameStructure precisa do UPGRADE_COUNT.
-enum UpgradeId {
-    UP_DAMAGE, UP_MAX_HEALTH, UP_DEFENSE, UP_SPEED,
-    UP_FIRE_RATE, UP_DASH_COOLDOWN, UP_MAGNET, UP_HEAL,
-    UP_MULTISHOT, UP_PIERCE, UP_DASH_DAMAGE, UP_LIFESTEAL,
-    UPGRADE_COUNT
-};
-
-// Como o xp cai do inimigo. O player escolhe nas configuracoes: muitos orbes
-// de 1 xp ficam melhor de ver, mas pesam quando a tela enche.
-enum XpOrbMode { XP_ORBS_MANY, XP_ORBS_SINGLE };
 enum EnemyState { ROAMING, SEARCHING, ATTACKING, IDLE, DYING};
 
 // Fases de uma investida. Zumbi e minotauro so usam WINDUP (batem parados, o
@@ -70,11 +59,37 @@ struct Projectile {
     Vector2 direction = { 0, 0 };
     float screenTime = 0.0f;
     int damage = 10;
-    int life = 1;
+    int life = 1;   // quantos inimigos ainda aguenta atravessar
+
+    // Quem esta bala JA acertou. Sem esta lista, a bala perfurante continua
+    // sobreposta ao mesmo inimigo no frame seguinte e gasta toda a perfuracao
+    // nele, em vez de seguir para o proximo - era por isso que o PERFURANTE
+    // nao parecia fazer nada.
+    // 8 cabe folgado: life vale no maximo 1 + o teto do PERFURANTE.
+    unsigned int hitIds[8] = { 0 };
+    int hitCount = 0;
+
+    bool alreadyHit(unsigned int enemyId) const {
+        for (int i = 0; i < hitCount; i++)
+            if (hitIds[i] == enemyId)
+                return true;
+
+        return false;
+    }
+
+    void markHit(unsigned int enemyId) {
+        if (hitCount < (int)(sizeof(hitIds) / sizeof(hitIds[0])))
+            hitIds[hitCount++] = enemyId;
+    }
 };
 
 // Toda entidade com movimento e IA próprios com objetivo de matar o player
 struct Enemy {
+    // Identidade unica e estavel deste inimigo. O indice no vetor nao serve:
+    // ele muda quando um inimigo morre e sai da lista. A bala perfurante usa
+    // isto para nao acertar o mesmo alvo duas vezes.
+    unsigned int id = 0;
+
     EnemyType type = ZOMBIE;
     EnemyState enemyState = ROAMING;
 
@@ -136,15 +151,7 @@ struct GoldDrop {
     float frameTimer = 0.0f;
 };
 
-// Orbe de experiencia largado por um inimigo morto. Usa a mesma mecanica do
-// ouro: fica parado ate o player entrar no raio do ima, e dai e puxado
-// acelerando ate encostar. O placeholder e um quadradinho ciano.
-struct XpOrb {
-    Vector2 position = { 0, 0 };
-    int value = 1;
-    float bobTimer = 0.0f;    // balancinho vertical, puramente visual
-    float pullSpeed = 0.0f;   // velocidade atual da atracao
-};
+// XpOrb vive em runProgression.h, junto do resto da progressao da run.
 
 // Machado dropado por um chefe. Ao chegar perto dele, o jogador pega o item
 // e passa a usar o ataque melee ao pressionar o botao direito do mouse.
@@ -229,31 +236,9 @@ struct GameStructure {
     int normalZombiesKilled = 0;
     int bossesSpawned = 0;
 
-    // ---------------- EXPERIENCIA E NIVEL ----------------
-    // Tudo aqui e da RUN: o startGame devolve o nivel a 1 e zera o resto. O que
-    // o player compra na loja e outra coisa e nao passa por aqui.
-    vector<XpOrb> xpOrbs;
-    int playerLevel = 1;
-    int runXp = 0;             // xp acumulado rumo ao proximo nivel
-    int pendingLevelUps = 0;   // niveis subidos ainda sem melhoria escolhida
-
-    // Efeito de level up tocando sobre o player. Enquanto ele toca o jogo segue
-    // rodando; a tela de melhoria so abre quando a animacao termina.
-    bool levelUpEffectPlaying = false;
-    int levelUpEffectFrame = 0;
-    float levelUpEffectTimer = 0.0f;
-
-    // As 3 opcoes sorteadas para o nivel atual, como indices da tabela de
-    // melhorias. -1 = vazio.
-    int levelUpChoices[3] = { -1, -1, -1 };
-
-    // Qual das 3 cartas esta marcada no momento (0..2), ou -1 se nenhuma. O
-    // clique na carta so marca; quem aplica a melhoria e o botao de confirmar.
-    int levelUpSelected = -1;
-
-    // Quantas vezes cada melhoria ja foi pega NESTA run, para respeitar o teto
-    // de cada uma no sorteio.
-    int upgradeTaken[UPGRADE_COUNT] = { 0 };
+    // Experiencia, nivel e melhorias da partida atual. Tudo em runProgression.h:
+    // o startGame chama run.reset() e a run nova nasce no nivel 1.
+    RunProgress run;
 
     // Escala de tempo do mundo: 1.0 = normal. Na morte do player ela cai ate 0,
     // e tudo que anda/anima pelo mundo entra em camera lenta e congela junto.
@@ -283,13 +268,12 @@ void spawnImpact(Vector2 position, Vector2 direction) {
 
 
 // struct de cada jogador
-struct Players {
+// Herda de PlayerRunStats (runProgression.h): vida, dano, defesa, velocidade,
+// cadencia, cooldown do dash e os efeitos de melhoria moram la, porque sao
+// exatamente o que as cartas de nivel mexem. Como a heranca e publica, o resto
+// do codigo continua escrevendo player.attackPower, player.dashCooldown etc.
+struct Players : PlayerRunStats {
     Entity body = {.position = GAME.world.Center};
-    int healthPoints = 100;
-    int maxHealthPoints = 100;   // vida cheia, usada para restaurar no inicio de cada run
-    int speed = 5;
-    int attackPower = 10;
-    int defense = 0;
     int attackLevel = 0;
     int defenseLevel = 0;
     int movementLevel = 0;
@@ -299,16 +283,14 @@ struct Players {
     int goldDropLevel = 0;     // aumenta a CHANCE de dropar
     int goldAmountLevel = 0;   // aumenta a QUANTIDADE dropada
 
-    // Cadencia de tiro: attackDelay e o intervalo minimo entre dois disparos,
-    // attackTimer conta pra baixo e so libera o proximo quando chega a zero.
-    // Esta aqui (e nao como const no main) porque e status de personagem.
-    float attackDelay = 0.25f;
+    // attackDelay (o intervalo entre tiros) fica no PlayerRunStats, porque uma
+    // melhoria mexe nele. Este aqui e so o relogio: conta pra baixo e libera o
+    // proximo disparo quando chega a zero.
     float attackTimer = 0.0f;
 
     // ---- DASH ----
     float dashDistance = 160.0f;   // o quao longe o dash leva, em pixels
     float dashDuration = 0.12f;    // tempo do deslize (curto: e pra ser um borrao)
-    float dashCooldown = 5.0f;     // espera entre um dash e o proximo
 
     float dashTimer = 0.0f;        // tempo que falta do deslize (0 = nao esta dashando)
     float dashCooldownTimer = 0.0f;
@@ -324,17 +306,6 @@ struct Players {
     // So o VISUAL do dano: diz ao desenho se pisca em vermelho (golpe) ou em
     // branco translucido (dash).
     float hitFlashTimer = 0.0f;
-
-    // ---- MELHORIAS DA RUN ----
-    // Estes campos sao exclusivos da partida: o startGame devolve todos ao
-    // valor de fabrica. Ataque, defesa e velocidade NAO tem campo aqui porque
-    // a loja tambem mexe neles, e o applySkillLevels ja os remonta a partir
-    // dos niveis comprados.
-    int projectileCount = 1;     // balas por disparo (leque)
-    int projectilePierce = 0;    // inimigos a mais que a bala atravessa
-    int dashDamage = 0;          // dano ao atravessar um inimigo dashando (0 = desligado)
-    int lifeSteal = 0;           // vida recuperada por inimigo morto
-    float magnetScale = 1.0f;    // multiplicador do raio do ima de coleta
 
     bool facingLeft = false;
 
@@ -353,142 +324,8 @@ struct Players {
 // Player 1
 Players player;
 
-// ================= EXPERIENCIA, NIVEL E MELHORIAS =================
-
-// Pisos de balanceamento: abaixo disto a melhoria deixaria de ter efeito util,
-// entao ela para de ser oferecida em vez de virar uma carta morta no sorteio.
-const float attackDelayFloor  = 0.08f;   // teto pratico de cadencia de tiro
-const float dashCooldownFloor = 1.2f;
-
-// Quanto xp cada inimigo larga, sorteado nesta faixa. Acompanha o quanto cada
-// um custa para matar: o lobo tem menos vida que o zumbi, mas e bem mais
-// rapido e perigoso, entao vale um pouco mais.
-struct XpReward { int min; int max; };
-
-XpReward getEnemyXpReward(EnemyType type) {
-    switch (type) {
-        case WOLF:       return {  5,   9 };
-        case MINOTAUR_1: return { 60,  90 };
-        case MINOTAUR_2: return { 100, 140 };
-        case MINOTAUR_3: return { 150, 200 };
-        case ZOMBIE:
-        default:         return {  3,   6 };
-    }
-}
-
-// Curva de nivel: o xp pedido cresce ~28% a cada nivel. Com o zumbi valendo
-// de 3 a 6, o nivel 2 sai com ~6 zumbis e o 10 com ~30 - rapido no comeco da
-// run e cada vez mais espacado.
-const float xpBaseRequirement   = 25.0f;
-const float xpRequirementGrowth = 1.28f;
-
-int xpToNextLevel(int level) {
-    return (int)(xpBaseRequirement * powf(xpRequirementGrowth, (float)(level - 1)));
-}
-
-// ---- TABELA DE MELHORIAS ----
-struct Upgrade {
-    const char* name;
-    const char* description;
-    int maxTimes;   // 0 = sem limite
-};
-
-// As tres primeiras sao sem limite de proposito: garantem que SEMPRE existam
-// pelo menos 3 melhorias disponiveis para sortear, por mais longa que a run
-// seja. Sem isso a tela poderia abrir com menos de 3 cartas.
-const Upgrade UPGRADES[UPGRADE_COUNT] = {
-    { "FORCA",        "+4 de dano por tiro",                0 },
-    { "VITALIDADE",   "+20 de vida maxima e atual",         0 },
-    { "+ARMADURA",      "+3 de defesa",                     0 },
-    { "AGILIDADE",    "+1 de velocidade de movimento",      5 },
-    { "GATILHO LEVE", "dispara 15% mais rapido",            6 },
-    { "+FOLEGO",       "-0.6s no cooldown do dash",         5 },
-    { "COBICA",       "+40% no raio de coleta",             4 },
-    { "CURATIVO",     "recupera 40 de vida",                0 },
-    { "ESCOPETA",   "+1 projetil por disparo",              4 },
-    { "PERFURANTE",   "a bala atravessa +1 inimigo",        4 },
-    { "INVESTIDA",    "o dash fere quem for atravessado",   3 },
-    { "VAMPIRISMO",  "+2 de vida por inimigo morto",       5 },
-};
-
-// Uma melhoria so entra no sorteio se ainda fizer diferenca: curar com a vida
-// cheia ou reduzir uma cadencia que ja bateu o piso seria carta desperdicada.
-bool isUpgradeAvailable(int id) {
-    if (UPGRADES[id].maxTimes > 0 && GAME.upgradeTaken[id] >= UPGRADES[id].maxTimes)
-        return false;
-
-    if (id == UP_HEAL)
-        return player.healthPoints < player.maxHealthPoints;
-
-    if (id == UP_FIRE_RATE)
-        return player.attackDelay > attackDelayFloor;
-
-    if (id == UP_DASH_COOLDOWN)
-        return player.dashCooldown > dashCooldownFloor;
-
-    return true;
-}
-
-void applyUpgrade(int id) {
-    switch (id) {
-        case UP_DAMAGE:
-            player.attackPower += 4;
-            break;
-
-        case UP_MAX_HEALTH:
-            player.maxHealthPoints += 20;
-            player.healthPoints += 20;   // senao a vida nova nasce vazia
-            break;
-
-        case UP_DEFENSE:
-            player.defense += 3;
-            break;
-
-        case UP_SPEED:
-            player.speed += 1;
-            player.body.speed = (float)player.speed;   // e o corpo que anda
-            break;
-
-        case UP_FIRE_RATE:
-            player.attackDelay = fmaxf(attackDelayFloor, player.attackDelay * 0.85f);
-            break;
-
-        case UP_DASH_COOLDOWN:
-            player.dashCooldown = fmaxf(dashCooldownFloor, player.dashCooldown - 0.6f);
-            break;
-
-        case UP_MAGNET:
-            player.magnetScale += 0.4f;
-            break;
-
-        case UP_HEAL:
-            player.healthPoints += 40;
-            if (player.healthPoints > player.maxHealthPoints)
-                player.healthPoints = player.maxHealthPoints;
-            break;
-
-        case UP_MULTISHOT:
-            player.projectileCount++;
-            break;
-
-        case UP_PIERCE:
-            player.projectilePierce++;
-            break;
-
-        case UP_DASH_DAMAGE:
-            player.dashDamage += 25;
-            break;
-
-        case UP_LIFESTEAL:
-            player.lifeSteal += 2;
-            break;
-
-        default:
-            break;
-    }
-
-    GAME.upgradeTaken[id]++;
-}
+// A tabela de melhorias, a curva de nivel e as funcoes de xp sairam daqui
+// para runProgression.cpp.
 
 void drawShieldIcon(Vector2 center, Color color) {
     DrawPoly(center, 6, 13.0f, 0.0f, color);
@@ -698,8 +535,13 @@ Vector2 moveWithCollision(Vector2 position, Vector2 delta, const Collider& colli
 }
 
 
+// Contador de identidades. So cresce, nunca reaproveita: um id solto numa bala
+// no ar jamais volta a bater com um inimigo novo.
+unsigned int nextEnemyId = 1;
+
 Enemy createEnemy(EnemyType type) {
     Enemy enemy;
+    enemy.id = nextEnemyId++;
     enemy.type = type;
 
     switch (type) {
@@ -1470,16 +1312,7 @@ int main() {
     const float goldPullSpeedStart = 60.0f;       // px/s no inicio da atracao
     const float goldPullAcceleration = 900.0f;    // px/s^2 enquanto esta sendo puxado
     const float goldSize = 20.0f;                 // PLACEHOLDER: lado do quadrado amarelo
-    // ---- experiencia ----
-    const float xpMagnetRadius = 130.0f;          // ima maior que o do ouro: xp e o recurso principal
-    const float xpPickupRadius = 18.0f;
-    const float xpPullSpeedStart = 80.0f;
-    const float xpPullAcceleration = 1100.0f;     // puxa mais forte que o ouro
-    const float xpOrbSize = 7.0f;                 // PLACEHOLDER: lado do quadradinho ciano
-    const int xpOrbsPerDropCap = 12;              // teto de orbes por inimigo no modo "muitos"
-    const int xpOrbsActiveCap = 400;              // teto global: acima disso o drop vira orbe unico
-    const float levelUpFrameDuration = 0.07f;     // 8 frames em ~0,56s
-    const float levelUpEffectSize = 128.0f;       // os 32px da planilha ampliados ao tamanho do player
+    // os ajustes de xp e nivel ficam em runProgression.h
 
     const float axePickupRadius = 32.0f;
     const float axeAttackRange = 78.0f;
@@ -1680,31 +1513,7 @@ int main() {
     // mexe no worldTimeScale: o congelamento vem do proprio gameState, que e
     // como a pausa ja funciona.
     auto openLevelUpScreen = [&]() {
-        int pool[UPGRADE_COUNT];
-        int poolSize = 0;
-
-        for (int id = 0; id < UPGRADE_COUNT; id++) {
-            if (isUpgradeAvailable(id))
-                pool[poolSize++] = id;
-        }
-
-        for (int slot = 0; slot < 3; slot++) {
-            // As tres melhorias sem teto garantem poolSize >= 3. A guarda fica
-            // de pe mesmo assim: se um dia alguem puser teto nelas, a tela
-            // mostra menos cartas em vez de ler lixo do vetor.
-            if (poolSize == 0) {
-                GAME.levelUpChoices[slot] = -1;
-                continue;
-            }
-
-            uniform_int_distribution<int> ranPick(0, poolSize - 1);
-            const int picked = ranPick(gen);
-
-            GAME.levelUpChoices[slot] = pool[picked];
-            pool[picked] = pool[--poolSize];   // tira do pool: nao repete carta
-        }
-
-        GAME.levelUpSelected = -1;   // cada tela comeca sem nada marcado
+        rollUpgradeChoices(GAME.run, player, gen);
         GAME.gameState = LEVEL_UP;
     };
 
@@ -1864,10 +1673,10 @@ int main() {
         // Brilho de level up, por cima do player. Os 32px da planilha sao
         // ampliados ao tamanho do sprite do player, senao o efeito ficaria
         // perdido no meio dele.
-        if (GAME.levelUpEffectPlaying) {
+        if (GAME.run.effectPlaying) {
             DrawTexturePro(
                 effectsSprites.levelUp,
-                (Rectangle){ GAME.levelUpEffectFrame * 32.0f, 0.0f, 32.0f, 32.0f },
+                (Rectangle){ GAME.run.effectFrame * 32.0f, 0.0f, 32.0f, 32.0f },
                 (Rectangle){ player.body.position.x, player.body.position.y,
                              levelUpEffectSize, levelUpEffectSize },
                 (Vector2){ levelUpEffectSize / 2.0f, levelUpEffectSize / 2.0f },
@@ -1907,16 +1716,7 @@ int main() {
 
         // ---------------- RESET DA PROGRESSAO DA RUN ----------------
         // Toda run comeca no nivel 1, sem xp e sem nenhuma melhoria de nivel.
-        GAME.xpOrbs.clear();
-        GAME.playerLevel = 1;
-        GAME.runXp = 0;
-        GAME.pendingLevelUps = 0;
-        GAME.levelUpEffectPlaying = false;
-        GAME.levelUpEffectFrame = 0;
-        GAME.levelUpEffectTimer = 0.0f;
-
-        for (int id = 0; id < UPGRADE_COUNT; id++)
-            GAME.upgradeTaken[id] = 0;
+        GAME.run.reset();
 
         // Ataque, defesa e velocidade voltam a ser SO o que a loja comprou: o
         // applySkillLevels recalcula a partir dos niveis salvos, apagando
@@ -2327,7 +2127,7 @@ int main() {
                 movement = Vector2Normalize(movement);
 
             // ---------------- DISPARO DO DASH ----------------
-            if (IsKeyPressed(KEY_SPACE) &&
+            if ((IsKeyPressed(KEY_SPACE)) &&
                 player.dashTimer <= 0.0f && player.dashCooldownTimer <= 0.0f) {
 
                 // Com WASD, vai no rumo do WASD. Parado, vai para o lado em
@@ -2492,21 +2292,21 @@ int main() {
         // Roda em TEMPO REAL e com o jogo seguindo normalmente: o player ainda
         // anda, atira e pode levar dano enquanto o brilho toca. So quando a
         // animacao acaba e que a tela de melhoria abre.
-        if (GAME.levelUpEffectPlaying) {
-            GAME.levelUpEffectTimer += GetFrameTime();
+        if (GAME.run.effectPlaying) {
+            GAME.run.effectTimer += GetFrameTime();
 
-            if (GAME.levelUpEffectTimer >= levelUpFrameDuration) {
-                GAME.levelUpEffectTimer -= levelUpFrameDuration;
-                GAME.levelUpEffectFrame++;
+            if (GAME.run.effectTimer >= levelUpFrameDuration) {
+                GAME.run.effectTimer -= levelUpFrameDuration;
+                GAME.run.effectFrame++;
 
-                if (GAME.levelUpEffectFrame >= effectsSprites.levelUpFrames) {
-                    GAME.levelUpEffectPlaying = false;
-                    GAME.levelUpEffectFrame = 0;
+                if (GAME.run.effectFrame >= effectsSprites.levelUpFrames) {
+                    GAME.run.effectPlaying = false;
+                    GAME.run.effectFrame = 0;
 
                     // So abre se a run ainda estiver de pe. Morrer durante o
                     // brilho encerra a partida, e a tela de melhoria nao pode
                     // subir por cima do game over.
-                    if (GAME.gameState == PLAYING && GAME.pendingLevelUps > 0)
+                    if (GAME.gameState == PLAYING && GAME.run.pendingLevelUps > 0)
                         openLevelUpScreen();
                 }
             }
@@ -2519,28 +2319,33 @@ int main() {
             const Vector2 cardCursor = GetMousePosition();
 
             for (int slot = 0; slot < 3; slot++) {
-                if (GAME.levelUpChoices[slot] < 0)
+                if (GAME.run.choices[slot] < 0)
                     continue;
 
                 if (CheckCollisionPointRec(cardCursor, levelUpCards[slot])) {
-                    GAME.levelUpSelected = slot;
+                    GAME.run.selected = slot;
                     break;
                 }
             }
 
             // O botao so vale com uma carta marcada: sem isso, clicar nele
             // antes de escolher leria levelUpChoices[-1].
-            if (GAME.levelUpSelected >= 0 &&
+            if (GAME.run.selected >= 0 &&
                 CheckCollisionPointRec(cardCursor, levelUpConfirmButton)) {
-                applyUpgrade(GAME.levelUpChoices[GAME.levelUpSelected]);
-                GAME.pendingLevelUps--;
+                applyUpgrade(GAME.run.choices[GAME.run.selected], player, GAME.run);
+
+                // O applyUpgrade mexe no stats.speed; quem anda e o corpo,
+                // que e do Players e nao da progressao. Sincroniza aqui.
+                player.body.speed = (float)player.speed;
+
+                GAME.run.pendingLevelUps--;
 
                 // Dois niveis de uma vez: sorteia a proxima tela em vez de
                 // devolver o player ao jogo com uma escolha ainda na fila.
-                if (GAME.pendingLevelUps > 0) {
+                if (GAME.run.pendingLevelUps > 0) {
                     openLevelUpScreen();
                 } else {
-                    GAME.levelUpSelected = -1;
+                    GAME.run.selected = -1;
                     GAME.gameState = PLAYING;
                 }
             }
@@ -2957,19 +2762,25 @@ int main() {
                     Rectangle bulletBox = getHitbox(bullet.body.position, bullet.body.collider);
                     Rectangle enemyBox  = getHitbox(enemy.body.position, enemy.body.collider);
 
-                    if (CheckCollisionRecs(bulletBox, enemyBox)) {
-                            bullet.life--;
-                            enemy.healthPoints -= bullet.damage;
+                    // Um acerto por inimigo, por bala. A bala que sobrevive ao
+                    // primeiro alvo segue sobreposta a ele por varios frames,
+                    // entao sem o alreadyHit ela consumiria a perfuracao toda
+                    // no mesmo inimigo e nunca chegaria no segundo.
+                    if (CheckCollisionRecs(bulletBox, enemyBox) &&
+                        !bullet.alreadyHit(enemy.id)) {
+                        bullet.markHit(enemy.id);
+                        bullet.life--;
+                        enemy.healthPoints -= bullet.damage;
 
-                            // A faisca nasce no CENTRO DA SOBREPOSICAO das duas
-                            // hitboxes, e nao no centro da bala: assim aparece
-                            // encostada no inimigo, e nao dentro dele.
-                            Rectangle overlap = GetCollisionRec(bulletBox, enemyBox);
-                            spawnImpact(
-                                (Vector2){ overlap.x + overlap.width / 2.0f,
-                                           overlap.y + overlap.height / 2.0f },
-                                bullet.direction);
-                        }
+                        // A faisca nasce no CENTRO DA SOBREPOSICAO das duas
+                        // hitboxes, e nao no centro da bala: assim aparece
+                        // encostada no inimigo, e nao dentro dele.
+                        Rectangle overlap = GetCollisionRec(bulletBox, enemyBox);
+                        spawnImpact(
+                            (Vector2){ overlap.x + overlap.width / 2.0f,
+                                       overlap.y + overlap.height / 2.0f },
+                            bullet.direction);
+                    }
 
                     if (bullet.life <= 0) break;
                 }
@@ -3084,48 +2895,11 @@ int main() {
                     // ---------------- DROP DE EXPERIENCIA ----------------
                     // Ao contrario do ouro, xp cai de TODO inimigo: e o recurso
                     // que move a progressao da run, entao nao pode depender de
-                    // sorte para aparecer.
-                    const XpReward reward = getEnemyXpReward(enemy.type);
-                    uniform_int_distribution<int> ranXp(reward.min, reward.max);
-                    const int xpDropped = ranXp(gen);
-
-                    const Vector2 xpOrigin =
-                        Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f });
-
-                    // No modo "muitos" o valor vira varios orbes de 1 xp
-                    // espalhados. Dois tetos seguram o custo: um por inimigo e
-                    // um global - acima do global ate o chefe vira orbe unico,
-                    // senao matar tres minotauros encheria a tela de uma vez.
-                    const bool asManyOrbs =
-                        xpOrbMode == XP_ORBS_MANY &&
-                        (int)GAME.xpOrbs.size() < xpOrbsActiveCap;
-
-                    if (asManyOrbs) {
-                        int orbCount = xpDropped;
-                        if (orbCount > xpOrbsPerDropCap)
-                            orbCount = xpOrbsPerDropCap;
-                        if (orbCount < 1)
-                            orbCount = 1;   // guarda a divisao abaixo se o xp for ajustado para 0
-
-                        uniform_real_distribution<float> ranSpread(-18.0f, 18.0f);
-
-                        for (int orb = 0; orb < orbCount; orb++) {
-                            XpOrb xp;
-                            xp.position = Vector2Add(xpOrigin,
-                                (Vector2){ ranSpread(gen), ranSpread(gen) });
-
-                            // O valor total e dividido entre os orbes, com o
-                            // resto nos primeiros: assim a soma bate exatamente
-                            // com o sorteado, mesmo batendo no teto de orbes.
-                            xp.value = xpDropped / orbCount + (orb < xpDropped % orbCount ? 1 : 0);
-                            GAME.xpOrbs.push_back(xp);
-                        }
-                    } else {
-                        XpOrb xp;
-                        xp.position = xpOrigin;
-                        xp.value = xpDropped;
-                        GAME.xpOrbs.push_back(xp);
-                    }
+                    // sorte para aparecer. Quantidade, divisao em orbes e tetos
+                    // ficam em runProgression.cpp.
+                    spawnXpOrbs(GAME.run, enemy.type,
+                        Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f }),
+                        xpOrbMode, gen);
 
                     // Roubo de vida: cura por inimigo morto, nao por acerto,
                     // senao o perfurante multiplicaria a cura num tiro so.
@@ -3203,8 +2977,8 @@ int main() {
                 // ---------------- XP NO CHAO ----------------
                 // Mesma mecanica do ouro, com ima um pouco maior e puxada mais
                 // forte, porque orbe de xp aparece muito mais.
-                for (int i = (int)GAME.xpOrbs.size() - 1; i >= 0; i--) {
-                    XpOrb& orb = GAME.xpOrbs[i];
+                for (int i = (int)GAME.run.orbs.size() - 1; i >= 0; i--) {
+                    XpOrb& orb = GAME.run.orbs[i];
 
                     orb.bobTimer += getWorldDeltaTime();
 
@@ -3232,24 +3006,9 @@ int main() {
                     }
 
                     if (collected) {
-                        GAME.runXp += orb.value;
-                        GAME.xpOrbs.erase(GAME.xpOrbs.begin() + i);
+                        grantXp(GAME.run, orb.value);   // sobe de nivel sozinho se encheu
+                        GAME.run.orbs.erase(GAME.run.orbs.begin() + i);
                     }
-                }
-
-                // Um orbe de chefe pode valer mais de um nivel de uma vez, por
-                // isso while e nao if: cada nivel passado vira uma escolha de
-                // melhoria na fila, e nenhuma se perde.
-                while (GAME.runXp >= xpToNextLevel(GAME.playerLevel)) {
-                    GAME.runXp -= xpToNextLevel(GAME.playerLevel);
-                    GAME.playerLevel++;
-                    GAME.pendingLevelUps++;
-
-                    // Reinicia o efeito do zero. Subir dois niveis junto toca a
-                    // animacao uma vez so, e nao duas sobrepostas.
-                    GAME.levelUpEffectPlaying = true;
-                    GAME.levelUpEffectFrame = 0;
-                    GAME.levelUpEffectTimer = 0.0f;
                 }
 
                 for (int i = (int)GAME.axeDrops.size() - 1; i >= 0; i--) {
@@ -3711,7 +3470,7 @@ int main() {
                     // Trocar este bloco por um DrawTexturePro quando o sprite
                     // do orbe existir, igual ao que foi feito com a moeda.
                     if (drawEntities) {
-                        for (const XpOrb& orb : GAME.xpOrbs) {
+                        for (const XpOrb& orb : GAME.run.orbs) {
                             float bob = sinf(orb.bobTimer * 5.0f) * 1.5f;
                             int orbX = (int)(orb.position.x - xpOrbSize / 2.0f);
                             int orbY = (int)(orb.position.y - xpOrbSize / 2.0f + bob);
@@ -4067,7 +3826,7 @@ int main() {
             if (GAME.gameState == LEVEL_UP) {
                 DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, Fade(BLACK, 0.75f));
 
-                const char* levelText = TextFormat("NIVEL %d", GAME.playerLevel);
+                const char* levelText = TextFormat("NIVEL %d", GAME.run.level);
                 DrawText(levelText,
                     (int)GAME.screen.Center.x - MeasureText(levelText, 54) / 2,
                     90, 54, SKYBLUE);
@@ -4080,14 +3839,14 @@ int main() {
                 const Vector2 cardCursor = GetMousePosition();
 
                 for (int slot = 0; slot < 3; slot++) {
-                    const int choice = GAME.levelUpChoices[slot];
+                    const int choice = GAME.run.choices[slot];
 
                     if (choice < 0)
                         continue;
 
                     const Rectangle card = levelUpCards[slot];
                     const bool cardHovered = CheckCollisionPointRec(cardCursor, card);
-                    const bool cardSelected = GAME.levelUpSelected == slot;
+                    const bool cardSelected = GAME.run.selected == slot;
 
                     // A marcada ganha borda dourada e grossa; o hover e so um
                     // realce mais fraco, para os dois estados nao se confundirem.
@@ -4139,8 +3898,8 @@ int main() {
 
                     // Quantas vezes esta melhoria ja foi pega nesta run, para o
                     // player saber o que esta empilhando.
-                    if (GAME.upgradeTaken[choice] > 0) {
-                        const char* stack = TextFormat("ja pego %dx", GAME.upgradeTaken[choice]);
+                    if (GAME.run.upgradeTaken[choice] > 0) {
+                        const char* stack = TextFormat("ja pego %dx", GAME.run.upgradeTaken[choice]);
                         DrawText(stack,
                             (int)(card.x + card.width / 2.0f) - MeasureText(stack, 16) / 2,
                             (int)(card.y + card.height) - 40, 16, Fade(WHITE, 0.6f));
@@ -4151,7 +3910,7 @@ int main() {
                 // Cinza e inerte enquanto nada esta marcado; verde e clicavel
                 // assim que uma carta e escolhida.
                 {
-                    const bool confirmReady = GAME.levelUpSelected >= 0;
+                    const bool confirmReady = GAME.run.selected >= 0;
                     const bool confirmHovered = confirmReady &&
                         CheckCollisionPointRec(cardCursor, levelUpConfirmButton);
 
@@ -4174,9 +3933,9 @@ int main() {
 
                 // Avisa que ainda vem mais escolha, senao o player estranha a
                 // tela reabrir sozinha depois de confirmar.
-                if (GAME.pendingLevelUps > 1) {
+                if (GAME.run.pendingLevelUps > 1) {
                     const char* queued =
-                        TextFormat("+%d nivel(is) na fila", GAME.pendingLevelUps - 1);
+                        TextFormat("+%d nivel(is) na fila", GAME.run.pendingLevelUps - 1);
                     DrawText(queued,
                         (int)GAME.screen.Center.x - MeasureText(queued, 20) / 2,
                         610, 20, Fade(SKYBLUE, 0.8f));
@@ -4260,13 +4019,13 @@ int main() {
                 // ponta esquerda e o quanto falta na direita, com a barra
                 // ocupando o vao entre os dois.
                 {
-                    const int xpNeeded = xpToNextLevel(GAME.playerLevel);
+                    const int xpNeeded = xpToNextLevel(GAME.run.level);
                     const float xpProgress = xpNeeded > 0
-                        ? Clamp((float)GAME.runXp / (float)xpNeeded, 0.0f, 1.0f)
+                        ? Clamp((float)GAME.run.xp / (float)xpNeeded, 0.0f, 1.0f)
                         : 0.0f;
 
-                    const char* levelLabel = TextFormat("NV %d", GAME.playerLevel);
-                    const char* xpLabel = TextFormat("%d/%d", GAME.runXp, xpNeeded);
+                    const char* levelLabel = TextFormat("NV %d", GAME.run.level);
+                    const char* xpLabel = TextFormat("%d/%d", GAME.run.xp, xpNeeded);
                     const int xpLabelSize = 16;
 
                     const float xpBarHeight = 8.0f;
