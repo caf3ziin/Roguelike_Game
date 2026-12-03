@@ -5,7 +5,8 @@
 #include "worldGeneration.h"
 #include <algorithm>   // sort, para a ordenacao por Y do desenho
 #include <math.h>
-#include <stdio.h>   // sscanf, para ler o settings.txt
+#include <stdio.h>   // sscanf, para ler o settings.txt; remove, para apagar o save
+#include <string.h>  // strstr e strlen, para achar cada chave dentro do save
 #include <vector>
 #include <random>
 #include <ctime>
@@ -18,14 +19,14 @@ mt19937 gen{};
 //-----------------------------------------------------------------------------------------
 // ENUMS
 enum PlayerSkin { KITSUNE, GANGSTER, SOLDIER};
-enum EnemyType { ZOMBIE, WOLF, /* ORC, SKELETON */};
+enum EnemyType { ZOMBIE, WOLF, MINOTAUR_1, MINOTAUR_2, MINOTAUR_3 };
 enum PlayerAnimation { PLAYER_RUN, PLAYER_IDLE, PLAYER_ATTACK, PLAYER_DEAD};
 
-enum GameState { MENU, PLAYING, INVENTORY, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, PLAYER_DYING, GAME_OVER };
+enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, PLAYER_DYING, GAME_OVER };
 enum EnemyState { ROAMING, SEARCHING, ATTACKING, IDLE, DYING};
 
-// Fases de uma investida. O zumbi so usa WINDUP (ele bate parado, o golpe sai
-// num frame fixo da animacao). O lobo usa as tres: derrapa freando, salta na
+// Fases de uma investida. Zumbi e minotauro so usam WINDUP (batem parados, o
+// golpe sai num frame fixo). O lobo usa as tres: derrapa freando, salta na
 // direcao travada, e fica um instante se recuperando.
 enum AttackPhase { ATTACK_WINDUP, ATTACK_LEAP, ATTACK_RECOVER};
 
@@ -60,109 +61,47 @@ struct Enemy {
     EnemyType type = ZOMBIE;
     EnemyState enemyState = ROAMING;
 
-    Entity body;            // vida, velocidade e hitbox vem de getEnemyStats()
+    Entity body = {.speed = 2.0f};
     int healthPoints = 50;
     int powerPoints = 5;
+    int attackRange = 5;
 
     bool facingLeft = false;
 
-    // Animacao de andar: agora e de CADA inimigo, e nao mais um contador unico
-    // compartilhado. Com dois tipos de planilha (10 frames no zumbi, 8 no lobo)
-    // um contador so estouraria o indice de um dos dois - e, de brinde, os
-    // inimigos deixam de andar todos em sincronia.
+    // Animacao de andar, de CADA inimigo. Era um contador unico compartilhado;
+    // separado assim, os inimigos deixam de andar todos em sincronia e cada
+    // planilha anda na sua propria contagem de frames.
     int walkFrame = 0;
     float walkFrameTimer = 0.0f;
-
-    float roamingMovementTimer = 0.0f;
-    Vector2 roamingDirection = {0.0f, 0.0f};
 
     // Destravamento: quando a perseguicao esbarra num obstaculo, o inimigo anda
     // de lado por um instante em vez de ficar empurrando a arvore pra sempre.
     bool movedThisFrame = false;      // o desenho usa isto para nao correr parado
-    float stuckTimer = 0.0f;          // ha quanto tempo esta sem sair do lugar
+    float stuckTimer = 0.0f;
     Vector2 detourDirection = {0.0f, 0.0f};
     float detourTimer = 0.0f;
 
-    // investida
-    AttackPhase attackPhase = ATTACK_WINDUP;
+    float roamingMovementTimer = 0.0f;
+    Vector2 roamingDirection = {0.0f, 0.0f};
     int attackFrame = 0;
     float attackFrameTimer = 0.0f;
+    float idleTimer = 0.0f;
+
+    // investida com bote (lobo)
+    AttackPhase attackPhase = ATTACK_WINDUP;
     float attackPhaseTimer = 0.0f;
     Vector2 attackDirection = {0.0f, 0.0f};   // travada no inicio do salto
     float attackSpeed = 0.0f;                 // px/s da derrapada e do salto
     bool attackHasHit = false;                // um dano por investida, no maximo
-
-    float idleTimer = 0.0f;
 
     // animação de morte (cada inimigo morre no seu proprio tempo,
     // por isso o frame e os timers são de cada um, não compartilhados)
     int deathFrame = 0;
     float deathFrameTimer = 0.0f;
     float deathHoldTimer = 0.0f;
+
+    float hitFlashTimer = 0.0f;
 };
-
-// Perfil de cada tipo de inimigo: tudo que antes estava cravado no codigo do
-// zumbi mora aqui. Para criar o terceiro inimigo, basta mais um case.
-struct EnemyStats {
-    float speed;            // px por frame a 60fps (mesma unidade de antes)
-    int   maxHealth;
-    int   power;
-    float triggerRange;     // distancia em que ele decide partir pro ataque
-    float hitRange;         // alcance do golpe de quem bate parado
-    bool  leaps;            // true = ataque com derrapada + salto (lobo)
-    float windUpTime;       // duracao da derrapada antes do bote
-    float leapSpeed;        // px/s durante o salto
-    float leapTime;         // duracao do salto
-    float recoverTime;      // tempo parado depois da investida
-    int   leapStartFrame;   // frame da planilha em que o bote comeca
-    int   hitFrame;         // frame que da dano (so para quem nao salta)
-    float deathHoldTime;    // tempo caido no chao antes de sumir
-    Vector2 colliderSize;
-    Vector2 colliderOffset;
-};
-
-EnemyStats getEnemyStats(EnemyType type) {
-    switch (type) {
-        case WOLF:
-            return EnemyStats{
-                .speed = 3.5f,          // bem mais rapido que o zumbi
-                .maxHealth = 35,        // em compensacao, morre facil
-                .power = 8,
-                .triggerRange = 170.0f, // comeca a freada de longe
-                .hitRange = 34.0f,
-                .leaps = true,
-                .windUpTime = 0.35f,
-                .leapSpeed = 620.0f,
-                .leapTime = 0.30f,
-                .recoverTime = 0.45f,
-                .leapStartFrame = 6,
-                .hitFrame = 0,
-                .deathHoldTime = 0.6f,  // sem Dead.png: so o tempo do fade
-                .colliderSize = { 44.0f, 30.0f },
-                .colliderOffset = { 0.0f, 28.0f }
-            };
-
-        case ZOMBIE:
-        default:
-            return EnemyStats{
-                .speed = 2.0f,
-                .maxHealth = 50,
-                .power = 5,
-                .triggerRange = 15.0f,
-                .hitRange = 15.0f,
-                .leaps = false,
-                .windUpTime = 0.0f,
-                .leapSpeed = 0.0f,
-                .leapTime = 0.0f,
-                .recoverTime = 0.5f,
-                .leapStartFrame = 0,
-                .hitFrame = 2,
-                .deathHoldTime = 5.0f,
-                .colliderSize = { 20.0f, 50.0f },
-                .colliderOffset = { 0.0f, 25.0f }
-            };
-    }
-}
 
 // Ouro largado no chao por um inimigo morto. Fica parado ate o player chegar
 // perto; dentro do raio do imã ele e puxado e coletado ao encostar.
@@ -176,11 +115,18 @@ struct GoldDrop {
     float frameTimer = 0.0f;
 };
 
+// Machado dropado por um chefe. Ao chegar perto dele, o jogador pega o item
+// e passa a usar o ataque melee ao pressionar o botao direito do mouse.
+struct AxeDrop {
+    Vector2 position = { 0, 0 };
+    float bobTimer = 0.0f;
+};
+
 // Faisca de impacto. E so visual: nasce onde um tiro acerta, toca a animacao
-// uma vez e some. Nao tem hitbox, nao causa dano e nada no jogo depende dela.
+// uma vez e some. Nao tem hitbox e nada no jogo depende dela.
 struct Impact {
     Vector2 position = { 0, 0 };
-    float rotation = 0.0f;    // alinha a faisca com a direcao do tiro
+    float rotation = 0.0f;
     int currentFrame = 0;
     float frameTimer = 0.0f;
 };
@@ -189,21 +135,21 @@ struct Impact {
 struct DashTrail {
     Vector2 position = { 0, 0 };
     float rotation = 0.0f;
-    bool flipped = false;     // dash para a esquerda: espelha o sprite
+    bool flipped = false;
     int currentFrame = 0;
     float frameTimer = 0.0f;
 };
 
 // Silhueta deixada para tras durante o dash. Guarda uma FOTOGRAFIA do player
-// naquele instante (textura, frame, lado), porque o player continua se mexendo
-// e trocando de frame enquanto a silhueta desvanece parada no lugar.
+// naquele instante, porque ele continua se mexendo e trocando de frame
+// enquanto a silhueta desvanece parada no lugar.
 struct Afterimage {
     Vector2 position = { 0, 0 };
     Texture2D texture = { 0 };
     int frame = 0;
     bool facingLeft = false;
     Vector2 spriteOffset = { 0, 0 };
-    float life = 0.0f;        // conta para baixo ate sumir
+    float life = 0.0f;
     float maxLife = 0.25f;
 };
 
@@ -238,11 +184,19 @@ struct GameStructure {
     vector<Projectile> projectiles;
     vector<Enemy> enemies;
     vector<GoldDrop> goldDrops;
+    vector<AxeDrop> axeDrops;
     vector<Impact> impacts;
     vector<DashTrail> dashTrails;
     vector<Afterimage> afterimages;
+    bool axeOwned = false;
+    bool axeDropped = false;
+    float axeCooldownTimer = 0.0f;
+    float axeSwingTimer = 0.0f;
+    Vector2 axeSwingDirection = { 1.0f, 0.0f };
     int gold = 0;        // ouro total, gasto na arvore de status
     int runGold = 0;     // ouro coletado so nesta run (para a tela de game over)
+    int normalZombiesKilled = 0;
+    int bossesSpawned = 0;
 
     // Escala de tempo do mundo: 1.0 = normal. Na morte do player ela cai ate 0,
     // e tudo que anda/anima pelo mundo entra em camera lenta e congela junto.
@@ -258,8 +212,8 @@ GameStructure GAME;
 float getWorldDeltaTime() { return GetFrameTime() * GAME.worldTimeScale; }
 
 // Cria uma faisca no ponto de impacto, virada para a direcao do tiro.
-// Fica aqui, solta, de proposito: qualquer coisa que acerte algo mais tarde
-// (bala inimiga, explosao, golpe corpo a corpo) chama esta mesma funcao.
+// Fica solta de proposito: qualquer coisa que acerte algo mais tarde (bala
+// inimiga, explosao, golpe de machado) chama esta mesma funcao.
 void spawnImpact(Vector2 position, Vector2 direction) {
     Impact impact;
     impact.position = position;
@@ -283,43 +237,36 @@ struct Players {
     int defenseLevel = 0;
     int movementLevel = 0;
 
-    // Cadencia de tiro. attackDelay e o intervalo minimo entre dois disparos;
-    // attackTimer conta pra baixo e so libera o proximo quando chega a zero.
-    // Esta aqui (e nao como const no main) porque e status de personagem: o
-    // ramo de armas da arvore vai mexer no attackDelay.
-    float attackDelay = 0.25f;   // segundos entre um tiro e outro
-    float attackTimer = 0.0f;    // tempo que falta para poder atirar de novo
-
-    // ---- DASH ----
-    // Status de personagem, como o attackDelay: o ramo de movimento da arvore
-    // pode mexer na distancia ou no cooldown mais pra frente.
-    float dashDistance = 160.0f;   // o quao longe o dash leva, em pixels
-    float dashDuration = 0.12f;    // tempo do deslize (curto: e pra ser um borrao)
-    float dashCooldown = 5.0f;     // espera entre um dash e o proximo
-
-    float dashTimer = 0.0f;        // tempo que falta do deslize atual (0 = nao esta dashando)
-    float dashCooldownTimer = 0.0f;
-    Vector2 dashDirection = { 0, 0 };
-    float afterimageDistance = 0.0f;   // pixels desde a ultima silhueta solta
-    float dashBarFade = 0.0f;          // opacidade da barrinha (some sozinha quando enche)
-
-    // Invulnerabilidade. Ligada pelo dash, mas e um conceito separado de
-    // proposito: qualquer coisa futura (pocao, escudo) liga o mesmo timer.
-    float invulnerableTimer = 0.0f;
-
-    // Tempo imune depois de levar um golpe. Separado do dash porque sao dois
-    // ajustes de balanceamento diferentes.
-    float hitInvulnerability = 0.8f;
-
-    // So o VISUAL do dano. Anda junto com o invulnerableTimer quando a
-    // invulnerabilidade veio de um golpe, e fica zerado quando ela veio do
-    // dash - e assim o desenho sabe se pisca em vermelho ou em branco.
-    float hitFlashTimer = 0.0f;
-
     // ramo do ouro: ainda sem nos na arvore, mas as formulas de drop ja leem daqui
     int goldLevel = 0;         // quantos nos do ramo do ouro ja foram comprados
     int goldDropLevel = 0;     // aumenta a CHANCE de dropar
     int goldAmountLevel = 0;   // aumenta a QUANTIDADE dropada
+
+    // Cadencia de tiro: attackDelay e o intervalo minimo entre dois disparos,
+    // attackTimer conta pra baixo e so libera o proximo quando chega a zero.
+    // Esta aqui (e nao como const no main) porque e status de personagem.
+    float attackDelay = 0.25f;
+    float attackTimer = 0.0f;
+
+    // ---- DASH ----
+    float dashDistance = 160.0f;   // o quao longe o dash leva, em pixels
+    float dashDuration = 0.12f;    // tempo do deslize (curto: e pra ser um borrao)
+    float dashCooldown = 5.0f;     // espera entre um dash e o proximo
+
+    float dashTimer = 0.0f;        // tempo que falta do deslize (0 = nao esta dashando)
+    float dashCooldownTimer = 0.0f;
+    Vector2 dashDirection = { 0, 0 };
+    float afterimageDistance = 0.0f;   // pixels desde a ultima silhueta solta
+    float dashBarFade = 0.0f;          // opacidade da barrinha de dash
+
+    // Invulnerabilidade. Ligada pelo dash E por levar dano; e um conceito
+    // separado de proposito, para qualquer coisa futura usar o mesmo timer.
+    float invulnerableTimer = 0.0f;
+    float hitInvulnerability = 0.8f;   // tempo imune depois de um golpe
+
+    // So o VISUAL do dano: diz ao desenho se pisca em vermelho (golpe) ou em
+    // branco translucido (dash).
+    float hitFlashTimer = 0.0f;
 
     bool facingLeft = false;
 
@@ -418,29 +365,26 @@ PlayerSprites kitsuneSprites;
 PlayerSprites gangsterSprites;
 PlayerSprites soldierSprites;
 
-// A contagem de frames agora vem junto da textura: cada planilha tem a sua, e
-// o desenho divide a largura do PNG por ela para achar o frame. Assim nenhum
-// numero de frame fica cravado no meio do codigo.
 struct EnemySprites {
-    Texture2D idle;
     Texture2D walk;
+    Texture2D idle;
     Texture2D attack;
     Texture2D dead;
-
-    int idleFrames = 1;
     int walkFrames = 1;
+    int idleFrames = 1;
     int attackFrames = 1;
-    int deathFrames = 1;
-
-    bool hasIdle = true;   // o zumbi nao tem Idle.png: usa o frame 0 do Walk
-    bool hasDead = true;   // o lobo ainda nao tem Dead.png: sai em fade
+    int deadFrames = 1;
 };
 EnemySprites zombieSprites;
 EnemySprites wolfSprites;
+EnemySprites minotaur1Sprites;
+EnemySprites minotaur2Sprites;
+EnemySprites minotaur3Sprites;
 
 
 struct EffectsSprites {
     Texture2D coin;
+    Texture2D axe;
 
     Texture2D hitSpark;
     int hitSparkFrames = 4;   // hit_spark_burst.png: 64x16 = 4 frames de 16x16
@@ -546,43 +490,158 @@ Vector2 moveWithCollision(Vector2 position, Vector2 delta, const Collider& colli
 }
 
 
-// Gera os inimigos na volta do personagem
-void createEnemies(vector<Enemy> &enemies, int enemiesAmount){
+Enemy createEnemy(EnemyType type) {
+    Enemy enemy;
+    enemy.type = type;
+
+    switch (type) {
+        case MINOTAUR_1:
+            enemy.body.speed = 1.6f;
+            enemy.healthPoints = 500;
+            enemy.powerPoints = 15;
+            break;
+
+        case MINOTAUR_2:
+            enemy.body.speed = 1.8f;
+            enemy.healthPoints = 900;
+            enemy.powerPoints = 20;
+            break;
+
+        case MINOTAUR_3:
+            enemy.body.speed = 2.0f;
+            enemy.healthPoints = 1400;
+            enemy.powerPoints = 25;
+            break;
+
+        case WOLF:
+            enemy.body.speed = 3.5f;   // bem mais rapido que o zumbi
+            enemy.healthPoints = 35;   // em compensacao, morre facil
+            enemy.powerPoints = 8;
+            break;
+
+        case ZOMBIE:
+        default:
+            enemy.body.speed = 2.0f;
+            enemy.healthPoints = 50;
+            enemy.powerPoints = 5;
+            break;
+    }
+
     uniform_int_distribution<int> ranHeight(0, GAME.MAP_H * GAME.TILE - 40);
     uniform_int_distribution<int> ranWidth(0, GAME.MAP_W * GAME.TILE - 40);
 
-    uniform_int_distribution<int> ranType(0, 99);
+    // o collider vem antes da posicao porque o teste de parede usa ele
+    enemy.body.collider.offset = { 0, 25 };
 
-    for(int i = 0; i < enemiesAmount; i++){
-        // Sorteia o tipo e aplica o perfil dele. 30% de lobos: eles sao bem
-        // mais perigosos que o zumbi, entao em maioria viram um massacre.
-        enemies[i].type = (ranType(gen) < 30) ? WOLF : ZOMBIE;
+    if (type == ZOMBIE)
+        enemy.body.collider.size = { 20, 50 };
+    else if (type == WOLF)
+        enemy.body.collider.size = { 44, 30 };   // baixo e comprido
+    else
+        enemy.body.collider.size = { 34, 64 };
 
-        EnemyStats stats = getEnemyStats(enemies[i].type);
-        enemies[i].healthPoints = stats.maxHealth;
-        enemies[i].powerPoints  = stats.power;
-        enemies[i].body.speed   = stats.speed;
+    // Procura um lugar longe do player e fora de arvore/pedra/lago.
+    // O limite de tentativas evita laco infinito se o mapa estiver cheio.
+    const int maxSpawnAttempts = 50;
 
-        // o collider vem antes da posicao porque o teste de parede usa ele
-        enemies[i].body.collider.offset = stats.colliderOffset;
-        enemies[i].body.collider.size   = stats.colliderSize;
+    for (int attempt = 0; attempt < maxSpawnAttempts; attempt++) {
+        enemy.body.position = {
+            (float)ranWidth(gen),
+            (float)ranHeight(gen)
+        };
 
-        // Procura um lugar longe do player e fora de arvore/pedra/lago.
-        // O limite de tentativas evita laco infinito se o mapa estiver cheio.
-        const int maxSpawnAttempts = 50;
-
-        for (int attempt = 0; attempt < maxSpawnAttempts; attempt++) {
-            enemies[i].body.position = {
-                (float)ranWidth(gen),
-                (float)ranHeight(gen)
-            };
-
-            if (Vector2Distance(enemies[i].body.position, player.body.position) >= 150 &&
-                !hitsWall(enemies[i].body.position, enemies[i].body.collider))
-                break;
-        }
+        if (Vector2Distance(enemy.body.position, player.body.position) >= 150 &&
+            !hitsWall(enemy.body.position, enemy.body.collider))
+            break;
     }
 
+    return enemy;
+}
+
+// Como cada tipo ataca. O que e so do bote (lobo) fica zerado nos outros.
+// Para um inimigo novo, basta mais um case aqui.
+struct EnemyAttackProfile {
+    float triggerRange;    // distancia em que ele parte pro ataque
+    float hitRange;        // alcance do golpe de quem bate parado
+    bool  leaps;           // true = derrapada + salto
+    float windUpTime;      // duracao da derrapada antes do bote
+    float leapSpeed;       // px/s durante o salto
+    float leapTime;        // duracao do salto
+    float recoverTime;     // tempo parado depois da investida
+    int   leapStartFrame;  // frame da planilha em que o bote comeca
+    int   hitFrame;        // frame que da dano (so para quem nao salta)
+};
+
+EnemyAttackProfile getAttackProfile(EnemyType type) {
+    switch (type) {
+        case WOLF:
+            return EnemyAttackProfile{
+                .triggerRange = 170.0f,   // comeca a freada de longe
+                .hitRange = 34.0f,
+                .leaps = true,
+                .windUpTime = 0.35f,
+                .leapSpeed = 620.0f,
+                .leapTime = 0.30f,
+                .recoverTime = 0.45f,
+                .leapStartFrame = 6,
+                .hitFrame = 0
+            };
+
+        default:
+            return EnemyAttackProfile{
+                .triggerRange = 28.0f,
+                .hitRange = 28.0f,
+                .leaps = false,
+                .windUpTime = 0.0f,
+                .leapSpeed = 0.0f,
+                .leapTime = 0.0f,
+                .recoverTime = 0.20f,
+                .leapStartFrame = 0,
+                .hitFrame = 2
+            };
+    }
+}
+
+// Quanto tempo o corpo fica no chao antes de sumir do vetor.
+// Quem tem planilha de morte propria fica caido um bom tempo; o lobo, que por
+// enquanto so desvanece, sai rapido - senao fica um corpo invisivel ocupando
+// lugar por varios segundos.
+float getEnemyDeathHoldTime(EnemyType type) {
+    return (type == WOLF) ? 0.6f : 5.0f;
+}
+
+// Porta UNICA do dano no player: o dash e a carencia pos-golpe so precisam
+// ligar o invulnerableTimer, e tudo que machuca e barrado aqui de graca.
+void damagePlayer(int rawDamage) {
+    if (player.invulnerableTimer > 0.0f)
+        return;
+
+    // A defesa corta uma PORCENTAGEM do dano, truncando para baixo (assim o
+    // upgrade nunca arredonda o dano pra cima) e nunca deixando valer menos que 1.
+    int damage = (int)(rawDamage * (1.0f - player.defense / 100.0f));
+    if (damage < 1)
+        damage = 1;
+
+    player.healthPoints -= damage;
+
+    // Cercado por tres inimigos voce leva UM golpe e tem tempo de sair,
+    // em vez dos tres quase ao mesmo tempo.
+    player.invulnerableTimer = player.hitInvulnerability;
+    player.hitFlashTimer = player.hitInvulnerability;
+}
+
+// Gera os inimigos na volta do personagem.
+// 30% de lobos: eles sao bem mais perigosos que o zumbi, e em maioria viram
+// um massacre.
+void createEnemies(vector<Enemy> &enemies, int enemiesAmount){
+    uniform_int_distribution<int> ranType(0, 99);
+
+    for (int i = 0; i < enemiesAmount; i++)
+        enemies.push_back(createEnemy(ranType(gen) < 30 ? WOLF : ZOMBIE));
+}
+
+void spawnEnemy(vector<Enemy>& enemies, EnemyType type) {
+    enemies.push_back(createEnemy(type));
 }
 
 // Move os inimigos em direção ao player de acordo com sua posição (x, y)
@@ -591,6 +650,11 @@ void createEnemies(vector<Enemy> &enemies, int enemiesAmount){
 void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
     Enemy& enemy = enemies[enemyIndex];
     enemy.movedThisFrame = false;
+
+    const bool isBoss =
+        enemy.type == MINOTAUR_1 ||
+        enemy.type == MINOTAUR_2 ||
+        enemy.type == MINOTAUR_3;
 
     // Lista de permissao: so anda quem esta ROAMING ou SEARCHING.
     // Assim, qualquer estado novo (DYING, etc.) ja nasce parado por padrao.
@@ -601,7 +665,7 @@ void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
     const float deltaTime = getWorldDeltaTime();
     Vector2 direction = { 0.0f, 0.0f };
 
-    if (enemy.enemyState == EnemyState::ROAMING) {
+    if (enemy.enemyState == EnemyState::ROAMING && !isBoss) {
         if (enemy.roamingMovementTimer <= 0.0f) {
             uniform_int_distribution<int> ranDirection(0, 3);
             uniform_real_distribution<float> ranDuration(1.0f, 3.0f);
@@ -621,7 +685,7 @@ void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
 
         enemy.roamingMovementTimer -= deltaTime;
         direction = enemy.roamingDirection;
-    } else if (enemy.enemyState == EnemyState::SEARCHING) {
+    } else if (enemy.enemyState == EnemyState::SEARCHING || isBoss) {
         // Com um desvio em andamento ele anda de lado; senao, vai reto no player.
         if (enemy.detourTimer > 0.0f) {
             enemy.detourTimer -= deltaTime;
@@ -636,6 +700,13 @@ void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
             enemy.facingLeft = player.body.position.x < enemy.body.position.x;
     }
 
+    if (enemy.enemyState == EnemyState::ROAMING) {
+        if (direction.x < 0.0f)
+            enemy.facingLeft = true;
+        else if (direction.x > 0.0f)
+            enemy.facingLeft = false;
+    }
+
     if (Vector2Length(direction) == 0.0f)
         return;
 
@@ -643,22 +714,19 @@ void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
 
     // ---- SEPARACAO: EMPURRAO, E NAO BLOQUEIO ----
     // Antes, um colega perto demais fazia a funcao dar return e o inimigo
-    // simplesmente congelava. Pior: quando dois se travavam ao mesmo tempo,
-    // nenhum dos dois conseguia sair - A esperando B, B esperando A - e os dois
-    // ficavam parados para sempre. Agora a proximidade vira um vetor de
-    // repulsao somado ao rumo, entao eles se espremem e contornam em vez de parar.
+    // congelava. Pior: quando dois se travavam ao mesmo tempo, nenhum dos dois
+    // saia - A esperando B, B esperando A - e ficavam parados para sempre.
+    // Agora a proximidade vira um vetor de repulsao somado ao rumo.
     const float minimumDistance = 30.0f;
     Vector2 push = { 0.0f, 0.0f };
 
     for (int i = 0; i < (int)enemies.size(); i++) {
-        // o proprio inimigo e os que estao morrendo nao empurram
         if (i == enemyIndex || enemies[i].enemyState == EnemyState::DYING)
             continue;
 
         Vector2 away = Vector2Subtract(enemy.body.position, enemies[i].body.position);
         float gap = Vector2Length(away);
 
-        // quanto mais perto, mais forte o empurrao
         if (gap > 0.01f && gap < minimumDistance)
             push = Vector2Add(push, Vector2Scale(away, (minimumDistance - gap) / gap));
     }
@@ -668,7 +736,15 @@ void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
             Vector2Add(direction, Vector2Scale(Vector2Normalize(push), 0.8f)));
 
     Vector2 delta = Vector2Scale(direction, enemy.body.speed * 60.0f * deltaTime);
-    Vector2 moved = moveWithCollision(enemy.body.position, delta, enemy.body.collider);
+    Vector2 moved;
+
+    if (isBoss) {
+        moved = Vector2Add(enemy.body.position, delta);
+        moved.x = Clamp(moved.x, 0.0f, (float)GAME.world.Width);
+        moved.y = Clamp(moved.y, 0.0f, (float)GAME.world.Height);
+    } else {
+        moved = moveWithCollision(enemy.body.position, delta, enemy.body.collider);
+    }
 
     bool blocked = (moved.x == enemy.body.position.x && moved.y == enemy.body.position.y);
 
@@ -681,9 +757,9 @@ void enemyMovement(vector<Enemy>& enemies, int enemyIndex) {
             enemy.roamingMovementTimer = 0.0f;
             enemy.stuckTimer = 0.0f;
         } else if (enemy.stuckTimer >= 0.2f && enemy.detourTimer <= 0.0f) {
-            // Preso perseguindo. O rumo reto nao sai do lugar, entao ele sai
-            // PELO LADO por meio segundo para contornar. O lado e sorteado para
-            // que um bando inteiro travado na mesma arvore nao va todo junto.
+            // Preso perseguindo: sai PELO LADO por meio segundo para contornar.
+            // O lado e sorteado para que um bando travado na mesma arvore nao
+            // va todo junto.
             uniform_int_distribution<int> coin(0, 1);
             float side = coin(gen) ? 1.0f : -1.0f;
 
@@ -786,61 +862,147 @@ EnemySprites& getEnemySprites(EnemyType type) {
         case WOLF:
             return wolfSprites;
 
+        case MINOTAUR_1:
+            return minotaur1Sprites;
+
+        case MINOTAUR_2:
+            return minotaur2Sprites;
+
+        case MINOTAUR_3:
+            return minotaur3Sprites;
+
         case ZOMBIE:
         default:
             return zombieSprites;
     }
 }
 
-// A conta da defesa estava escrita dentro do ataque do zumbi. Com dois
-// inimigos batendo, virou funcao: um lugar so para mexer no balanceamento.
-void damagePlayer(int rawDamage) {
-    // Porta unica do dano no player: o dash so precisa ligar o timer, e tudo
-    // que machuca passa por aqui e e barrado de graca.
-    if (player.invulnerableTimer > 0.0f)
-        return;
-
-    // A defesa corta uma PORCENTAGEM do dano, truncando para baixo (assim o
-    // upgrade nunca arredonda o dano pra cima) e nunca deixando o golpe valer
-    // menos que 1.
-    int damage = (int)(rawDamage * (1.0f - player.defense / 100.0f));
-    if (damage < 1)
-        damage = 1;
-
-    player.healthPoints -= damage;
-
-    // Carencia depois do golpe: cercado por tres inimigos voce leva UM golpe e
-    // tem tempo de sair, em vez dos tres quase ao mesmo tempo.
-    player.invulnerableTimer = player.hitInvulnerability;
-    player.hitFlashTimer = player.hitInvulnerability;
-}
-
 // ---------------- CONFIGURACOES SALVAS EM DISCO ----------------
 // Um txt simples ao lado do executavel. O ChangeDirectory no inicio da main
 // garante que esse caminho relativo caia na pasta certa.
 const char* settingsFilePath = "settings.txt";
+const char* saveFilePath = "save.txt";
 
-int loadMusicVolume(int defaultVolume) {
+// Le "chave=valor" de QUALQUER linha do texto, e nao so da primeira.
+// O sscanf cru so olha o comeco do arquivo, e era por isso que varias linhas
+// nao davam para ler de uma vez. Serve tanto para o settings.txt quanto para
+// o save.txt. Chave ausente devolve defaultValue, entao um arquivo gravado por
+// uma versao com menos campos continua carregando o que tem.
+int readKeyedInt(const char* fileText, const char* key, int defaultValue) {
+    const char* found = strstr(fileText, key);
+
+    while (found != nullptr) {
+        // A chave tem que comecar a linha e vir seguida de '='. Sem isso, uma
+        // chave nova que termine com o nome de outra leria o numero errado.
+        const bool atLineStart = found == fileText || *(found - 1) == '\n';
+        const char* afterKey = found + strlen(key);
+
+        if (atLineStart && *afterKey == '=') {
+            int value = defaultValue;
+
+            if (sscanf(afterKey + 1, "%d", &value) != 1)
+                return defaultValue;   // chave certa, numero quebrado
+
+            return value;
+        }
+
+        found = strstr(found + 1, key);
+    }
+
+    return defaultValue;
+}
+
+// Carrega volume e tela cheia de uma vez. Passa pelo readKeyedInt porque agora
+// o settings.txt tem mais de uma linha, e o sscanf cru so lia a primeira.
+void loadSettings(int& volume, bool& fullscreen) {
     if (!FileExists(settingsFilePath))
-        return defaultVolume;
+        return;   // primeira vez abrindo: ficam os valores de fabrica
 
     char* fileText = LoadFileText(settingsFilePath);
     if (fileText == nullptr)
-        return defaultVolume;
+        return;
 
-    int volume = defaultVolume;
-    if (sscanf(fileText, "musicVolume=%d", &volume) != 1)
-        volume = defaultVolume;   // arquivo existe mas nao esta no formato esperado
+    volume = readKeyedInt(fileText, "musicVolume", volume);
+    fullscreen = readKeyedInt(fileText, "fullscreen", fullscreen ? 1 : 0) != 0;
 
     UnloadFileText(fileText);
 
     // o arquivo pode ter sido editado na mao: nao confie no numero
-    return (int)Clamp((float)volume, 0.0f, 100.0f);
+    volume = (int)Clamp((float)volume, 0.0f, 100.0f);
 }
 
-void saveMusicVolume(int volume) {
+void saveSettings(int volume, bool fullscreen) {
     // SaveFileText pede char* (nao const), dai o cast
-    SaveFileText(settingsFilePath, (char*)TextFormat("musicVolume=%d\n", volume));
+    SaveFileText(settingsFilePath, (char*)TextFormat(
+        "musicVolume=%d\n"
+        "fullscreen=%d\n",
+        volume, fullscreen ? 1 : 0));
+}
+
+// ---------------- PROGRESSO SALVO EM DISCO ----------------
+// O save guarda o que sobrevive a morte do player: o ouro e os nos comprados
+// na arvore. O que e da partida (vida, inimigos, machado) nao entra aqui.
+
+// O save.txt usa o mesmo leitor do settings.txt.
+int readSavedInt(const char* fileText, const char* key, int defaultValue) {
+    return readKeyedInt(fileText, key, defaultValue);
+}
+
+// Carrega o progresso. Cada campo cai no valor que o struct ja tinha quando
+// nao esta no arquivo, entao nao existe save "pela metade" que zere o resto.
+void loadSaveState() {
+    if (!FileExists(saveFilePath))
+        return;   // primeira vez abrindo o jogo: ficam os valores de fabrica
+
+    char* fileText = LoadFileText(saveFilePath);
+    if (fileText == nullptr)
+        return;
+
+    GAME.gold = readSavedInt(fileText, "goldAcquired", GAME.gold);
+
+    player.attackLevel     = readSavedInt(fileText, "attackLevel",     player.attackLevel);
+    player.defenseLevel    = readSavedInt(fileText, "defenseLevel",    player.defenseLevel);
+    player.movementLevel   = readSavedInt(fileText, "movementLevel",   player.movementLevel);
+    player.goldLevel       = readSavedInt(fileText, "goldLevel",       player.goldLevel);
+    player.goldDropLevel   = readSavedInt(fileText, "goldDropLevel",   player.goldDropLevel);
+    player.goldAmountLevel = readSavedInt(fileText, "goldAmountLevel", player.goldAmountLevel);
+
+    UnloadFileText(fileText);
+
+    // O arquivo pode ter sido editado na mao: nao confie nos numeros.
+    // Nivel acima do teto deixaria um ramo comprado e sem no para clicar.
+    const float maxLevel = (float)SKILL_NODES_PER_BRANCH;
+
+    if (GAME.gold < 0)
+        GAME.gold = 0;
+
+    player.attackLevel     = (int)Clamp((float)player.attackLevel,     0.0f, maxLevel);
+    player.defenseLevel    = (int)Clamp((float)player.defenseLevel,    0.0f, maxLevel);
+    player.movementLevel   = (int)Clamp((float)player.movementLevel,   0.0f, maxLevel);
+    player.goldLevel       = (int)Clamp((float)player.goldLevel,       0.0f, maxLevel);
+    player.goldDropLevel   = (int)Clamp((float)player.goldDropLevel,   0.0f, maxLevel);
+    player.goldAmountLevel = (int)Clamp((float)player.goldAmountLevel, 0.0f, maxLevel);
+}
+
+// Grava os niveis, e nao o attackPower/defense/speed que sai deles: assim
+// mexer no balanceamento reajusta os saves antigos sozinho.
+void saveGame() {
+    // SaveFileText pede char* (nao const), dai o cast
+    SaveFileText(saveFilePath, (char*)TextFormat(
+        "goldAcquired=%d\n"
+        "attackLevel=%d\n"
+        "defenseLevel=%d\n"
+        "movementLevel=%d\n"
+        "goldLevel=%d\n"
+        "goldDropLevel=%d\n"
+        "goldAmountLevel=%d\n",
+        GAME.gold,
+        player.attackLevel,
+        player.defenseLevel,
+        player.movementLevel,
+        player.goldLevel,
+        player.goldDropLevel,
+        player.goldAmountLevel));
 }
 
 /*
@@ -880,7 +1042,7 @@ int main() {
     tempbullet.body.collider.offset = { 0, 0 };
     tempbullet.body.collider.size = { 10, 8 };
 
-    const int enemiesAmount = 20;
+    const int enemiesAmount = 50;
     GAME.enemies.resize(enemiesAmount);
 
     // Initialization
@@ -891,11 +1053,32 @@ int main() {
     SetTargetFPS(60);               // Set our game to run at 60 frames-per-second
     SetExitKey(KEY_NULL);           // Retira o ESC como tecla de fechar o jogo
 
+    // Ouro e niveis da arvore voltam do disco. Os stats que saem desses niveis
+    // (attackPower, defense, speed) sao remontados mais abaixo, junto dos
+    // ganhos por nivel.
+    loadSaveState();
+
+    // O jogo inteiro e desenhado nesta textura de 1280x720, que depois e
+    // esticada para o tamanho da janela. E o que deixa a tela cheia funcionar
+    // sem mexer em nada: camera, botoes e cliques seguem todos em coordenada
+    // de 1280x720, independente do tamanho real da janela.
+    RenderTexture2D screenTarget = LoadRenderTexture(GAME.screen.Width, GAME.screen.Height);
+    SetTextureFilter(screenTarget.texture, TEXTURE_FILTER_BILINEAR);
+
     Music menuMusic = LoadMusicStream("resources/audio/menuMusic.ogg");
     Music gameMusic = LoadMusicStream("resources/audio/gameMusic.ogg");
     menuMusic.looping = true;
     gameMusic.looping = true;
-    int musicVolume = loadMusicVolume(15);   // 15 e o padrao de quem nunca abriu as configuracoes
+    int musicVolume = 15;          // padrao de quem nunca abriu as configuracoes
+    bool fullscreenEnabled = false;
+    loadSettings(musicVolume, fullscreenEnabled);
+
+    // Quem fechou o jogo em tela cheia reabre em tela cheia.
+    if (fullscreenEnabled && !IsWindowFullscreen()) {
+        const int monitor = GetCurrentMonitor();
+        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
+        ToggleFullscreen();
+    }
     SetMusicVolume(menuMusic, musicVolume / 100.0f);
     SetMusicVolume(gameMusic, musicVolume / 100.0f);
     PlayMusicStream(menuMusic);
@@ -932,31 +1115,70 @@ int main() {
 
     zombieSprites.walk =
         loadSprite("resources/sprites/enemy/zombie/Walk.png", WHITE);
+    zombieSprites.idle =
+        loadSprite("resources/sprites/enemy/zombie/Idle.png", WHITE);
 
     zombieSprites.attack =
         loadSprite("resources/sprites/enemy/zombie/Attack.png", WHITE);
     zombieSprites.dead =
         loadSprite("resources/sprites/enemy/zombie/Dead.png", WHITE);
-
-    zombieSprites.walkFrames   = 10;
+    zombieSprites.walkFrames = 10;
+    zombieSprites.idleFrames = zombieSprites.idle.width / 128;
     zombieSprites.attackFrames = 4;
-    zombieSprites.deathFrames  = 5;
-    zombieSprites.hasIdle = false;   // parado = frame 0 do Walk, como antes
-    zombieSprites.hasDead = true;
+    zombieSprites.deadFrames = 5;
 
     // ---- LOBO ----
     // LoadTexture direto (e nao loadSprite): as planilhas do lobo ja vem com
-    // fundo transparente. Passar por ImageColorReplace(WHITE, BLANK) aqui
-    // abriria buracos nos DENTES, que sao quase brancos.
+    // fundo transparente. Passar por ImageColorReplace(WHITE, BLANK) abriria
+    // buracos nos DENTES, que sao quase brancos.
     wolfSprites.idle   = LoadTexture("resources/sprites/enemy/wolf/Idle.png");
     wolfSprites.walk   = LoadTexture("resources/sprites/enemy/wolf/Run.png");
     wolfSprites.attack = LoadTexture("resources/sprites/enemy/wolf/Attack.png");
+    wolfSprites.dead   = wolfSprites.idle;   // sem Dead.png ainda: sai em fade
 
-    wolfSprites.idleFrames   = 8;
-    wolfSprites.walkFrames   = 8;
+    wolfSprites.idleFrames = 8;
+    wolfSprites.walkFrames = 8;
     wolfSprites.attackFrames = 10;
-    wolfSprites.hasIdle = true;
-    wolfSprites.hasDead = false;     // ainda nao existe Dead.png do lobo
+    wolfSprites.deadFrames = 1;
+
+    minotaur1Sprites.walk =
+        loadSprite("resources/sprites/enemy/Minotaur_1/Walk.png", WHITE);
+    minotaur1Sprites.idle =
+        loadSprite("resources/sprites/enemy/Minotaur_1/Idle.png", WHITE);
+    minotaur1Sprites.attack =
+        loadSprite("resources/sprites/enemy/Minotaur_1/Attack.png", WHITE);
+    minotaur1Sprites.dead =
+        loadSprite("resources/sprites/enemy/Minotaur_1/Dead.png", WHITE);
+    minotaur1Sprites.walkFrames = 12;
+    minotaur1Sprites.idleFrames = minotaur1Sprites.idle.width / 128;
+    minotaur1Sprites.attackFrames = 5;
+    minotaur1Sprites.deadFrames = 5;
+
+    minotaur2Sprites.walk =
+        loadSprite("resources/sprites/enemy/Minotaur_2/Walk.png", WHITE);
+    minotaur2Sprites.idle =
+        loadSprite("resources/sprites/enemy/Minotaur_2/Idle.png", WHITE);
+    minotaur2Sprites.attack =
+        loadSprite("resources/sprites/enemy/Minotaur_2/Attack.png", WHITE);
+    minotaur2Sprites.dead =
+        loadSprite("resources/sprites/enemy/Minotaur_2/Dead.png", WHITE);
+    minotaur2Sprites.walkFrames = 12;
+    minotaur2Sprites.idleFrames = minotaur2Sprites.idle.width / 128;
+    minotaur2Sprites.attackFrames = 5;
+    minotaur2Sprites.deadFrames = 5;
+
+    minotaur3Sprites.walk =
+        loadSprite("resources/sprites/enemy/Minotaur_3/Walk.png", WHITE);
+    minotaur3Sprites.idle =
+        loadSprite("resources/sprites/enemy/Minotaur_3/Idle.png", WHITE);
+    minotaur3Sprites.attack =
+        loadSprite("resources/sprites/enemy/Minotaur_3/Attack.png", WHITE);
+    minotaur3Sprites.dead =
+        loadSprite("resources/sprites/enemy/Minotaur_3/Dead.png", WHITE);
+    minotaur3Sprites.walkFrames = 12;
+    minotaur3Sprites.idleFrames = minotaur3Sprites.idle.width / 128;
+    minotaur3Sprites.attackFrames = 4;
+    minotaur3Sprites.deadFrames = 5;
 
     //
     //--------------------------------------------------------------------------------------
@@ -966,18 +1188,19 @@ int main() {
     Texture2D background = LoadTexture("resources/backgrounds/grassBackground.png");
     Texture2D menuBackground = LoadTexture("resources/backgrounds/menuBackground.png");
     Texture2D skillTreeBackground = LoadTexture("resources/backgrounds/skillTreeBackground.png");
-    Texture2D defenseStatsIcon = LoadTexture("resources/statusImages/defenseStats.png");
-    propSprites.bush = LoadTexture("resources/sprites/props/bush.png");
-    propSprites.rock = LoadTexture("resources/sprites/props/rock.png");
-    propSprites.tree1 = LoadTexture("resources/sprites/props/tree1.png");
-    propSprites.tree2 = LoadTexture("resources/sprites/props/tree2.png");
+    Texture2D defenseStatsIcon = LoadTexture("resources/miscellaneousImages/stats/defenseStats.png");
+    Texture2D skullIcon = LoadTexture("resources/miscellaneousImages/skull.png");
+    propSprites.bush = LoadTexture("resources/miscellaneousImages/props/bush.png");
+    propSprites.rock = LoadTexture("resources/miscellaneousImages/props/rock.png");
+    propSprites.tree1 = LoadTexture("resources/miscellaneousImages/props/tree1.png");
+    propSprites.tree2 = LoadTexture("resources/miscellaneousImages/props/tree2.png");
     effectsSprites.coin = LoadTexture("resources/sprites/effects/coin_shine.png");
+    effectsSprites.axe = LoadTexture("resources/miscellaneousImages/axeItem.png");
 
-    // LoadTexture direto: o PNG ja vem com transparencia, e passar pelo
+    // LoadTexture direto: os dois PNGs ja vem com transparencia, e o
     // loadSprite comeria o miolo branco da faisca.
     effectsSprites.hitSpark = LoadTexture("resources/sprites/effects/hit_spark_burst.png");
     SetTextureFilter(effectsSprites.hitSpark, TEXTURE_FILTER_POINT);   // 16px esticado: sem borrar
-
     effectsSprites.dashTrail = LoadTexture("resources/sprites/effects/player_dash.png");
 
     // Entrega as texturas ao worldGeneration. Precisa vir antes de gerar o
@@ -999,10 +1222,15 @@ int main() {
     camera.zoom = 1.0f;
 
     float frameDuration = 0.1f;
+    // O contador global de frame dos inimigos saiu daqui: agora cada Enemy tem
+    // o seu walkFrame, porque as planilhas tem 8, 10 e 12 frames e um contador
+    // unico nunca batia para todos.
 
-    // attackDistance, enemyDeathFrames e enemyDeathHoldTime sairam daqui:
-    // viraram campos de EnemyStats / EnemySprites, porque cada inimigo tem os
-    // seus.
+    // attackDistance virou triggerRange/hitRange em getAttackProfile(): cada
+    // tipo de inimigo tem o seu alcance.
+    const float enemyAttackIdleTime = 0.20f;
+    // enemyDeathHoldTime virou getEnemyDeathHoldTime(type): o lobo some mais
+    // rapido que os outros, porque ele desvanece em vez de cair.
     const float playerDeathFrameDuration = 0.15f; // morte do player: mais lenta que os 0,1s do resto
     const float impactFrameDuration = 0.04f;      // faisca: 4 frames em ~0,16s (tem que ser rapida)
     const float impactSize = 32.0f;               // 16px da planilha desenhados em 32 (dobro exato)
@@ -1026,12 +1254,17 @@ int main() {
     const float goldPullSpeedStart = 60.0f;       // px/s no inicio da atracao
     const float goldPullAcceleration = 900.0f;    // px/s^2 enquanto esta sendo puxado
     const float goldSize = 20.0f;                 // PLACEHOLDER: lado do quadrado amarelo
+    const float axePickupRadius = 32.0f;
+    const float axeAttackRange = 78.0f;
+    const float axeAttackCooldown = 0.45f;
+    const float axeSwingDuration = 0.18f;
+    const float axeAttackAngle = 75.0f;           // alcance lateral de +/- 75 graus
+    const int axeAttackDamage = 30;
     float gameOverFadeTimer = 0.0f;
     const Rectangle gameOverWindow = { 440.0f, 230.0f, 400.0f, 260.0f };
     const Rectangle gameOverMenuButton = { 490.0f, 390.0f, 300.0f, 55.0f };
     // Os cinco botoes do menu, empilhados a partir de um ponto so: mexendo no
-    // menuButtonTop ou no menuButtonStep a pilha inteira se reajusta, em vez de
-    // ter que recalcular cinco Y na mao.
+    // menuButtonTop ou no menuButtonStep a pilha inteira se reajusta.
     const float menuButtonTop = GAME.screen.Center.y - 90.0f;
     const float menuButtonStep = 80.0f;
     const float menuButtonW = 240.0f;
@@ -1049,6 +1282,7 @@ int main() {
         GAME.screen.Center.x - menuButtonW / 2.0f,
         menuButtonTop + menuButtonStep * 2, menuButtonW, menuButtonH
     };
+    const Rectangle statusTreeBackButton = { 20.0f, 20.0f, 140.0f, 45.0f };
     const Rectangle menuSettingsButton = {
         GAME.screen.Center.x - menuButtonW / 2.0f,
         menuButtonTop + menuButtonStep * 3, menuButtonW, menuButtonH
@@ -1062,27 +1296,29 @@ int main() {
     const Rectangle instructionsPanel = { 220.0f, 60.0f, 840.0f, 600.0f };
     const Rectangle instructionsBackButton = { 490.0f, 585.0f, 300.0f, 50.0f };
 
+    bool quitRequested = false;   // botao SAIR: encerra o loop no fim do frame
+
     // Duas colunas: tecla a esquerda, o que ela faz a direita.
     const char* controlKeys[] = {
-        "WASD", "Mouse", "Clique esquerdo", "ESPACO",
-        "TAB", "M", "ESC", "F1", "F2"
+        "WASD", "Mouse", "Clique esquerdo", "Clique direito", "ESPACO",
+        "M", "ESC", "F1", "F2", "CTRL+F12"
     };
     const char* controlActions[] = {
         "Mover o personagem",
         "Mirar",
         "Atirar (pode segurar)",
+        "Machado (depois de pegar)",
         "Dash (atravessa ataques sem dano)",
-        "Inventario",
         "Mapa",
         "Pausar",
         "Modo debug (mostra as hitboxes)",
-        "Trocar de skin"
+        "Trocar de skin",
+        "Apagar o save (so no menu)"
     };
-    const int controlCount = 9;
+    const int controlCount = 10;
 
     // Quebradas na mao: o DrawText da raylib nao quebra linha sozinho, e a
-    // fonte padrao e larga. Mantenha cada linha abaixo de ~50 caracteres para
-    // nao vazar pela borda direita do painel.
+    // fonte padrao e larga. Mantenha cada linha abaixo de ~50 caracteres.
     const char* howToPlayLines[] = {
         "Derrote inimigos para coletar ouro. O ouro NAO",
         "se perde ao morrer: gaste na arvore de status",
@@ -1130,6 +1366,42 @@ int main() {
         .goldChancePerLevel = (int)(goldDropChancePerLevel * 100.0f),
         .goldAmountPerLevel = goldValuePerLevel
     };
+
+    // ---------------- STATS QUE SAEM DOS NIVEIS SALVOS ----------------
+    // Os niveis vieram do save la em cima, mas o ganho de cada nivel so existe
+    // aqui. Remontar em vez de salvar o valor pronto faz com que mudar o
+    // balanceamento reajuste quem ja tinha save.
+    //
+    // A base sai de um Players recem-criado, e nao de numeros repetidos aqui,
+    // para nao sair de sincronia com os valores padrao do struct.
+    auto applySkillLevels = [&]() {
+        const Players playerDefaults;
+
+        player.attackPower = playerDefaults.attackPower + player.attackLevel * attackPowerPerLevel;
+        player.defense     = playerDefaults.defense     + player.defenseLevel * defensePerLevel;
+        player.speed       = playerDefaults.speed       + player.movementLevel * speedPerLevel;
+        player.body.speed  = (float)player.speed;
+    };
+    applySkillLevels();
+
+    // Zera o progresso permanente e apaga o save do disco.
+    float saveResetMessageTimer = 0.0f;   // tempo restante do aviso na tela
+
+    auto resetSaveState = [&]() {
+        GAME.gold = 0;
+        player.attackLevel = 0;
+        player.defenseLevel = 0;
+        player.movementLevel = 0;
+        player.goldLevel = 0;
+        player.goldDropLevel = 0;
+        player.goldAmountLevel = 0;
+        applySkillLevels();   // devolve attackPower, defense e speed para a base
+
+        if (FileExists(saveFilePath))
+            remove(saveFilePath);
+
+        saveResetMessageTimer = 2.5f;
+    };
     const float skillTreeZoom = 1.6f;
     Vector2 skillTreePan = { 0.0f, 0.0f };
     Vector2 skillTreeDragStart = { 0.0f, 0.0f };
@@ -1157,11 +1429,17 @@ int main() {
     };
     const Rectangle pauseWindow = { 440.0f, 150.0f, 400.0f, 420.0f };
     const Rectangle resumeButton = { 490.0f, 260.0f, 300.0f, 55.0f };
-    const Rectangle menuButton = { 490.0f, 330.0f, 300.0f, 55.0f };
-    const Rectangle settingsButton = { 490.0f, 400.0f, 300.0f, 55.0f };
+    const Rectangle restartButton = { 490.0f, 330.0f, 300.0f, 55.0f };
+    const Rectangle menuButton = { 490.0f, 400.0f, 300.0f, 55.0f };
+    const Rectangle settingsButton = { 490.0f, 470.0f, 300.0f, 55.0f };
     const Rectangle settingsBackButton = { 490.0f, 500.0f, 300.0f, 55.0f };
     const Rectangle musicSlider = { 500.0f, 330.0f, 280.0f, 8.0f };
     const Rectangle musicSliderHitArea = { 475.0f, 300.0f, 330.0f, 70.0f };
+
+    // Caixa de "Tela Cheia". A area clicavel inclui o texto ao lado, porque
+    // acertar um quadradinho de 26px com o mouse e chato.
+    const Rectangle fullscreenBox = { 500.0f, 408.0f, 26.0f, 26.0f };
+    const Rectangle fullscreenHitArea = { 495.0f, 403.0f, 290.0f, 36.0f };
 
     player.body.collider.size =     { 32.0f, 64.0f };
     player.body.collider.offset =   { 0.0f, 24.0f };
@@ -1170,71 +1448,51 @@ int main() {
     // para reaproveitar a memoria em vez de alocar 60 vezes por segundo.
     vector<DrawItem> drawOrder;
 
-    bool quitRequested = false;   // botao SAIR: encerra o loop no fim do frame
-
     // O desenho do inimigo e o do player viraram lambdas porque a ordenacao por
     // Y precisa chamar os dois intercalados com os props, em ordem variavel.
     auto drawEnemySprite = [&](int index) {
         Enemy& enemy = GAME.enemies[index];
         EnemySprites& sprites = getEnemySprites(enemy.type);
-        EnemyStats stats = getEnemyStats(enemy.type);
-
         Texture2D enemyTexture = sprites.walk;
-        int currentFrame = enemy.walkFrame;
-        int frameCount = sprites.walkFrames;
-        Color tint = WHITE;
+
+        // walkFrame agora e de cada inimigo: cada planilha anda na sua propria
+        // contagem, e eles deixam de andar todos em sincronia.
+        int currentFrame = enemy.walkFrame % sprites.walkFrames;
+        Color tint = enemy.hitFlashTimer > 0.0f ? RED : WHITE;
 
         if (enemy.enemyState == EnemyState::DYING) {
-            if (sprites.hasDead) {
-                enemyTexture = sprites.dead;
-                currentFrame = enemy.deathFrame;
-                frameCount = sprites.deathFrames;
-            } else {
-                // Sem planilha de morte: congela num frame parado e some em
-                // fade. Trocar por sprites.dead assim que o Dead.png existir.
-                enemyTexture = sprites.hasIdle ? sprites.idle : sprites.walk;
-                currentFrame = 0;
-                frameCount = sprites.hasIdle ? sprites.idleFrames : sprites.walkFrames;
-                tint = Fade(WHITE,
-                    1.0f - Clamp(enemy.deathHoldTimer / stats.deathHoldTime, 0.0f, 1.0f));
-            }
+            enemyTexture = sprites.dead;
+            currentFrame = enemy.deathFrame;
+
+            // Quem nao tem planilha de morte propria (o lobo, por enquanto)
+            // congela num frame parado e some em fade.
+            if (sprites.deadFrames <= 1)
+                tint = Fade(tint,
+                    1.0f - Clamp(enemy.deathHoldTimer / getEnemyDeathHoldTime(enemy.type),
+                        0.0f, 1.0f));
         } else if (enemy.enemyState == EnemyState::ATTACKING) {
             enemyTexture = sprites.attack;
             currentFrame = enemy.attackFrame;
-            frameCount = sprites.attackFrames;
         } else if (enemy.enemyState == EnemyState::IDLE || !enemy.movedThisFrame) {
             // Tambem cai aqui quem ESTA em ROAMING/SEARCHING mas nao saiu do
             // lugar neste frame (espremido contra uma arvore, por exemplo).
-            // Sem isso ele corre parado, que foi o bug do lobo moonwalker.
-            if (sprites.hasIdle) {
-                enemyTexture = sprites.idle;
-                frameCount = sprites.idleFrames;
-                currentFrame = enemy.walkFrame % frameCount;
-            } else {
-                currentFrame = 0;   // zumbi parado: frame 0 do Walk
-            }
+            // Sem isso ele corre parado.
+            enemyTexture = sprites.idle;
+            currentFrame = enemy.walkFrame % sprites.idleFrames;
         }
 
-        // O tamanho do frame sai da propria planilha, em vez dos 128 cravados:
-        // se um sprite novo vier com outra resolucao, nada aqui muda.
-        float frameWidth = (float)enemyTexture.width / (float)frameCount;
-        float frameHeight = (float)enemyTexture.height;
-
-        if (currentFrame >= frameCount)   // rede de seguranca contra indice fora da planilha
-            currentFrame = frameCount - 1;
-
-        Rectangle enemySource = {
-            currentFrame * frameWidth, 0.0f, frameWidth, frameHeight
-        };
+        Rectangle enemySource = { currentFrame * 128.0f, 0.0f, 128.0f, 128.0f };
 
         if (enemy.facingLeft)
             enemySource.width = -enemySource.width;
 
+        const float spriteSize =
+            (enemy.type == ZOMBIE || enemy.type == WOLF) ? 96.0f : 128.0f;
         Rectangle enemyDestination = {
-            enemy.body.position.x - 48.0f,
-            enemy.body.position.y - 48.0f,
-            96.0f,
-            96.0f
+            enemy.body.position.x - spriteSize / 2.0f,
+            enemy.body.position.y - spriteSize / 2.0f,
+            spriteSize,
+            spriteSize
         };
 
         DrawTexturePro(enemyTexture, enemySource, enemyDestination,
@@ -1271,9 +1529,9 @@ int main() {
         // timer do mundo: na camera lenta da morte o pisca continua no mesmo
         // ritmo, em vez de congelar meio transparente.
         //
-        // A COR diz de onde veio a imunidade: vermelho = tomou dano,
-        // branco translucido = dash. O vermelho tem prioridade, porque levar
-        // dano e a informacao mais urgente das duas.
+        // A COR diz de onde veio a imunidade: vermelho = tomou dano, branco
+        // translucido = dash. O vermelho tem prioridade, porque levar dano e
+        // a informacao mais urgente das duas.
         Color playerTint = WHITE;
         bool blinkOn = sinf((float)GetTime() * 30.0f) > 0.0f;
 
@@ -1298,6 +1556,63 @@ int main() {
         }
     };
 
+    auto startGame = [&]() {
+        unsigned int seed = (unsigned int)time(nullptr);
+        SetRandomSeed(seed);
+        gen.seed(seed);
+        GAME.seed = seed;
+        printSeedDebug(GAME.seed);
+
+        GAME.projectiles.clear();
+        GAME.goldDrops.clear();
+        GAME.axeDrops.clear();
+        GAME.impacts.clear();        // senao a run nova comeca com efeitos da anterior
+        GAME.dashTrails.clear();
+        GAME.afterimages.clear();
+        GAME.axeOwned = false;
+        GAME.axeDropped = false;
+        GAME.axeCooldownTimer = 0.0f;
+        GAME.axeSwingTimer = 0.0f;
+        GAME.axeSwingDirection = { 1.0f, 0.0f };
+        GAME.runGold = 0;
+        GAME.normalZombiesKilled = 0;
+        GAME.bossesSpawned = 0;
+
+        player.healthPoints = player.maxHealthPoints;
+        player.body.speed = (float)player.speed;
+        player.body.position = GAME.world.Center;
+        player.facingLeft = false;
+        player.attackTimer = 0.0f;         // sem cooldown herdado da run passada
+        player.dashTimer = 0.0f;
+        player.dashCooldownTimer = 0.0f;
+        player.invulnerableTimer = 0.0f;   // senao a run nova comeca imune
+        player.hitFlashTimer = 0.0f;
+        player.afterimageDistance = 0.0f;
+        player.dashBarFade = 0.0f;
+        player.deathTimer = 0.0f;
+        player.deathHoldTimer = 0.0f;
+        setPlayerAnimation(PLAYER_IDLE);
+        player.currentFrame = 0;
+        player.frameTimer = 0.0f;
+        GAME.worldTimeScale = 1.0f;
+        gameOverFadeTimer = 0.0f;
+
+        WorldGenConfig worldConfig;
+        worldConfig.tileSize         = GAME.TILE;
+        worldConfig.mapWidthInTiles  = GAME.MAP_W;
+        worldConfig.mapHeightInTiles = GAME.MAP_H;
+        worldConfig.playerSpawn      = GAME.world.Center;
+
+        generateWorld(worldProps, tiles, worldConfig, seed);
+
+        GAME.enemies.clear();
+        createEnemies(GAME.enemies, enemiesAmount);
+
+        StopMusicStream(menuMusic);
+        PlayMusicStream(gameMusic);
+        GAME.gameState = PLAYING;
+    };
+
     //--------------------------------------------------------------------------------------
 
     // Main game loop
@@ -1306,6 +1621,26 @@ int main() {
         // Update
         //----------------------------------------------------------------------------------
         // Update your variables here
+
+        // ---------------- ESCALA DA JANELA (LETTERBOX) ----------------
+        // Fator que leva os 1280x720 do jogo ao tamanho atual da janela. O
+        // fminf mantem a proporcao: o que sobra vira barra preta, em vez de
+        // esticar a imagem ou revelar mundo que nao deveria aparecer.
+        const float viewScale = fminf(
+            (float)GetScreenWidth()  / (float)GAME.screen.Width,
+            (float)GetScreenHeight() / (float)GAME.screen.Height);
+        const float viewOffsetX =
+            (GetScreenWidth()  - GAME.screen.Width  * viewScale) * 0.5f;
+        const float viewOffsetY =
+            (GetScreenHeight() - GAME.screen.Height * viewScale) * 0.5f;
+
+        // Desfaz essa escala no mouse. E o que faz o GetMousePosition() do
+        // resto do frame continuar devolvendo coordenada de 1280x720, e por
+        // isso nenhum dos botoes precisou ser mexido.
+        // Precisa vir aqui no topo: o primeiro GetMousePosition() do frame
+        // acontece logo abaixo, na checagem dos botoes do menu.
+        SetMouseOffset((int)-viewOffsetX, (int)-viewOffsetY);
+        SetMouseScale(1.0f / viewScale, 1.0f / viewScale);
 
         // Estado em que o frame COMECOU. Toda checagem de clique abaixo usa isto,
         // e nao o GAME.gameState atual.
@@ -1319,69 +1654,7 @@ int main() {
         if (frameState == MENU) {
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
                  CheckCollisionPointRec(GetMousePosition(), startButton)) {
-                // Geração da seed e do mapa somente ao iniciar uma partida.
-                unsigned int seed = (unsigned int)time(nullptr); // a seed gerada é de acordo com o horário da execução no sistema
-                SetRandomSeed(seed);
-                gen.seed(seed);   // o mt19937 também precisa da seed, senão os inimigos nascem sempre no mesmo lugar
-                GAME.seed = seed; // Guarda a seed na struct do jogo, e a variável local é jogada fora
-                printSeedDebug(GAME.seed);
-
-                // Reinicia o estado da partida.
-                // Inimigos mortos são apagados do vetor, então o vetor precisa ser
-                // refeito do zero a cada nova partida (vida, estado e timers resetados).
-                GAME.projectiles.clear();
-                GAME.goldDrops.clear();
-                GAME.impacts.clear();   // senao a run nova comeca com faiscas da anterior
-                GAME.dashTrails.clear();
-                GAME.afterimages.clear();
-                GAME.runGold = 0;
-
-                // Reset do player. Os campos sao zerados um a um (e nao com
-                // player = Players{}) justamente para preservar o que foi comprado
-                // na arvore de status: attackPower, defense, speed e os niveis.
-                //
-                // Vem ANTES da geracao e do createEnemies de proposito: os dois
-                // usam a posicao do player (spawn limpo e distancia minima dos
-                // inimigos), e antes ela ainda era a do fim da run passada.
-                player.healthPoints = player.maxHealthPoints;
-                player.body.speed = (float)player.speed;   // aplica o upgrade de movimento
-                player.body.position = GAME.world.Center;
-                player.facingLeft = false;
-                player.attackTimer = 0.0f;   // sem cooldown herdado da run passada
-                player.dashTimer = 0.0f;
-                player.dashCooldownTimer = 0.0f;
-                player.invulnerableTimer = 0.0f;   // senao a run nova comeca imune
-                player.hitFlashTimer = 0.0f;
-                player.afterimageDistance = 0.0f;
-                player.dashBarFade = 0.0f;
-                player.deathTimer = 0.0f;
-                player.deathHoldTimer = 0.0f;
-                setPlayerAnimation(PLAYER_IDLE);
-                player.currentFrame = 0;
-                player.frameTimer = 0.0f;
-                GAME.worldTimeScale = 1.0f;
-                gameOverFadeTimer = 0.0f;
-
-                // ---------------- GERACAO DO MUNDO ----------------
-                // Espalha os props e carimba a area solida deles no grid de tiles.
-                // Limpa o grid e reinicia o sorteio por dentro, entao a mesma seed
-                // sempre devolve o mesmo mundo.
-                WorldGenConfig worldConfig;
-                worldConfig.tileSize         = GAME.TILE;
-                worldConfig.mapWidthInTiles  = GAME.MAP_W;
-                worldConfig.mapHeightInTiles = GAME.MAP_H;
-                worldConfig.playerSpawn      = GAME.world.Center;
-
-                generateWorld(worldProps, tiles, worldConfig, seed);
-
-                // Depois do mundo pronto: assim os inimigos evitam nascer dentro
-                // de arvore, pedra ou lago.
-                GAME.enemies.assign(enemiesAmount, Enemy{});
-                createEnemies(GAME.enemies, enemiesAmount);
-
-                StopMusicStream(menuMusic);
-                PlayMusicStream(gameMusic);
-                GAME.gameState = PLAYING;
+                startGame();
             }
 
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
@@ -1401,13 +1674,24 @@ int main() {
             }
 
             // Nao fecha a janela aqui no meio do frame: levanta a bandeira e
-            // deixa o loop terminar normalmente, para a limpeza no fim da main
-            // (UnloadTexture, CloseAudioDevice) rodar como deve.
+            // deixa o loop terminar, para a limpeza no fim da main (UnloadTexture,
+            // saveGame, CloseAudioDevice) rodar como deve.
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
                 CheckCollisionPointRec(GetMousePosition(), quitButton)) {
                 quitRequested = true;
             }
+
+            // CTRL+F12 apaga o save. So no menu principal: no meio de uma run
+            // isso tiraria os upgrades que a partida esta usando. O CTRL junto
+            // evita perder tudo num F12 sem querer.
+            if (IsKeyPressed(KEY_F12) &&
+                (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) {
+                resetSaveState();
+            }
         }
+
+        if (saveResetMessageTimer > 0.0f)
+            saveResetMessageTimer -= GetFrameTime();   // aviso roda em tempo real
 
         if (frameState == INSTRUCTIONS &&
             IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
@@ -1431,7 +1715,12 @@ int main() {
             );
             clampSkillTreePan();
 
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+                CheckCollisionPointRec(GetMousePosition(), statusTreeBackButton)) {
+                GAME.gameState = MENU;
+                skillTreeDragging = false;
+                skillTreeDidDrag = false;
+            } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 skillTreeDragging = true;
                 skillTreeDidDrag = false;
                 skillTreeDragStart = GetMousePosition();
@@ -1511,10 +1800,9 @@ int main() {
             Vector2 mousePosition = GetMousePosition();
 
             if (CheckCollisionPointRec(mousePosition, resumeButton)) {
-                // Carencia: sem isto, quem despausa segurando o botao ja volta
-                // atirando no mesmo instante, na direcao do botao VOLTAR.
-                player.attackTimer = player.attackDelay;
                 GAME.gameState = PLAYING;
+            } else if (CheckCollisionPointRec(mousePosition, restartButton)) {
+                startGame();
             } else if (CheckCollisionPointRec(mousePosition, menuButton)) {
                 StopMusicStream(gameMusic);
                 PlayMusicStream(menuMusic);
@@ -1528,8 +1816,32 @@ int main() {
         if (frameState == SETTINGS &&
             IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
             CheckCollisionPointRec(GetMousePosition(), settingsBackButton)) {
-            saveMusicVolume(musicVolume);
+            saveSettings(musicVolume, fullscreenEnabled);
             GAME.gameState = settingsReturnState;
+        }
+
+        // ---- CAIXA DE TELA CHEIA ----
+        // O SetWindowSize antes do toggle e o que deixa o resultado igual em
+        // qualquer maquina: sem ele o raylib tenta levar o monitor para um modo
+        // de 1280x720, e o que sai disso depende da placa. Com o tamanho do
+        // monitor setado antes, o GetScreenWidth() devolve a resolucao real e
+        // o letterbox se ajusta sozinho.
+        if (frameState == SETTINGS &&
+            IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            CheckCollisionPointRec(GetMousePosition(), fullscreenHitArea)) {
+            fullscreenEnabled = !fullscreenEnabled;
+
+            if (fullscreenEnabled && !IsWindowFullscreen()) {
+                const int monitor = GetCurrentMonitor();
+                SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
+                ToggleFullscreen();
+            } else if (!fullscreenEnabled && IsWindowFullscreen()) {
+                ToggleFullscreen();
+                SetWindowSize(GAME.screen.Width, GAME.screen.Height);
+            }
+
+            // grava na hora: se o jogo fechar pelo X, a escolha nao se perde
+            saveSettings(musicVolume, fullscreenEnabled);
         }
 
         if (frameState == SETTINGS &&
@@ -1568,24 +1880,23 @@ int main() {
         if (GAME.gameState == PLAYING) {
             const float playerDeltaTime = getWorldDeltaTime();
 
-            // timers do dash correm sempre, dashando ou nao
+            // timers do dash e da invulnerabilidade correm sempre
             if (player.dashCooldownTimer > 0.0f)
                 player.dashCooldownTimer -= playerDeltaTime;
-
-            // A barrinha fica opaca enquanto recarrega e desaparece sozinha
-            // depois de encher: um indicador cheio e permanente em cima da
-            // cabeca so polui a tela. Para deixa-la sempre visivel, troque
-            // este bloco por player.dashBarFade = 1.0f;
-            if (player.dashCooldownTimer > 0.0f)
-                player.dashBarFade = 1.0f;
-            else if (player.dashBarFade > 0.0f)
-                player.dashBarFade -= GetFrameTime() * 2.0f;   // ~0,5s de fade
 
             if (player.invulnerableTimer > 0.0f)
                 player.invulnerableTimer -= playerDeltaTime;
 
             if (player.hitFlashTimer > 0.0f)
                 player.hitFlashTimer -= playerDeltaTime;
+
+            // A barrinha fica opaca enquanto recarrega e desaparece sozinha
+            // depois de encher. Para deixa-la sempre visivel, troque este
+            // bloco por player.dashBarFade = 1.0f;
+            if (player.dashCooldownTimer > 0.0f)
+                player.dashBarFade = 1.0f;
+            else if (player.dashBarFade > 0.0f)
+                player.dashBarFade -= GetFrameTime() * 2.0f;   // ~0,5s de fade
 
             Vector2 movement = {0.0f, 0.0f};
 
@@ -1612,8 +1923,8 @@ int main() {
             if (IsKeyPressed(KEY_SPACE) &&
                 player.dashTimer <= 0.0f && player.dashCooldownTimer <= 0.0f) {
 
-                // Com WASD, vai no rumo do WASD. Parado, vai para o lado em que
-                // esta virado - nunca falha silenciosamente.
+                // Com WASD, vai no rumo do WASD. Parado, vai para o lado em
+                // que esta virado - nunca falha silenciosamente.
                 player.dashDirection = (Vector2Length(movement) > 0.0f)
                     ? movement
                     : Vector2{ player.facingLeft ? -1.0f : 1.0f, 0.0f };
@@ -1621,15 +1932,15 @@ int main() {
                 player.dashTimer = player.dashDuration;
                 player.dashCooldownTimer = player.dashCooldown + player.dashDuration;
 
-                // Imune do inicio ao fim do deslize, com uma folga curta depois:
-                // sem essa folga voce sai do dash colado no inimigo e toma o
+                // Imune do inicio ao fim do deslize, com uma folga curta
+                // depois: sem ela voce sai do dash colado no inimigo e toma
                 // dano no frame seguinte, o que parece roubo.
                 player.invulnerableTimer = player.dashDuration + 0.10f;
 
-                // ---- rastro de vento, no ponto de saida ----
                 DashTrail trail;
                 trail.position = player.body.position;
-                trail.rotation = atan2f(player.dashDirection.y, player.dashDirection.x) * RAD2DEG;
+                trail.rotation =
+                    atan2f(player.dashDirection.y, player.dashDirection.x) * RAD2DEG;
 
                 // Dasheando para a esquerda, o sprite e espelhado e o angulo
                 // desfeito: senao o rastro aparece de cabeca para baixo.
@@ -1645,14 +1956,14 @@ int main() {
             Vector2 playerDelta;
 
             if (player.dashTimer > 0.0f) {
-                // Dashando: o WASD nao manda mais em nada ate o deslize acabar.
-                // A distancia e dividida pela duracao, entao o percurso sai
-                // sempre igual independente do FPS.
+                // Dashando: o WASD nao manda em nada ate o deslize acabar.
+                // A distancia dividida pela duracao deixa o percurso igual
+                // independente do FPS.
                 float dashSpeed = player.dashDistance / player.dashDuration;
                 float step = dashSpeed * playerDeltaTime;
 
-                // nao passa do que falta: sem isso, um frame longo (travada,
-                // janela arrastada) jogaria o player longe demais
+                // nao passa do que falta: sem isso, um frame longo jogaria o
+                // player longe demais
                 float remaining = dashSpeed * player.dashTimer;
                 if (step > remaining)
                     step = remaining;
@@ -1685,7 +1996,8 @@ int main() {
                     player.body.position, sliceDelta, player.body.collider);
 
                 // bateu em algo: para aqui em vez de insistir nas fatias restantes
-                if (moved.x == player.body.position.x && moved.y == player.body.position.y) {
+                if (moved.x == player.body.position.x &&
+                    moved.y == player.body.position.y) {
                     player.dashTimer = 0.0f;
                     break;
                 }
@@ -1720,12 +2032,8 @@ int main() {
             }
         }
 
-        if (IsKeyPressed(KEY_TAB)) {
-            if (GAME.gameState == GameState::PLAYING) GAME.gameState = GameState::INVENTORY;
-            else if (GAME.gameState == GameState::INVENTORY) GAME.gameState = GameState::PLAYING;
-        }
         if (IsKeyPressed(KEY_M))
-            if (GAME.gameState == GameState::PLAYING || GAME.gameState == GameState::INVENTORY) GAME.gameState = GameState::MAP;
+            if (GAME.gameState == GameState::PLAYING) GAME.gameState = GameState::MAP;
             else if (GAME.gameState == MAP) GAME.gameState = GameState::PLAYING;
         if (IsKeyPressed(KEY_ESCAPE)) {
             if (GAME.gameState == STATUS_TREE)
@@ -1737,10 +2045,18 @@ int main() {
             else if (GAME.gameState == PAUSED)
                 GAME.gameState = PLAYING;
             else if (GAME.gameState == SETTINGS) {
-                saveMusicVolume(musicVolume);
+                saveSettings(musicVolume, fullscreenEnabled);
                 GAME.gameState = settingsReturnState;
             }
         }
+
+        // (bloco antigo do F11 removido: quem alterna agora e a caixa seletora
+        //  da tela de configuracoes, logo acima do botao VOLTAR.)
+        // O SetWindowSize antes do toggle e o que deixa
+        // o resultado igual em qualquer maquina: sem ele o raylib tenta levar o
+        // monitor para um modo de video de 1280x720, e o que sai disso depende
+        // da placa. Com o tamanho do monitor setado antes, o GetScreenWidth()
+        // passa a devolver a resolucao real e o letterbox se ajusta sozinho.
 
         camera.target = player.body.position;
 
@@ -1762,25 +2078,25 @@ int main() {
         if (GAME.gameState == PLAYING || GAME.gameState == PLAYER_DYING) {
             for (int i = 0; i < (int)GAME.enemies.size(); i++) {
                 Enemy& enemy = GAME.enemies[i];
-                const EnemySprites& sprites = getEnemySprites(enemy.type);
-                const EnemyStats stats = getEnemyStats(enemy.type);
-                const float enemyDeltaTime = getWorldDeltaTime();
+                EnemySprites& enemySprites = getEnemySprites(enemy.type);
 
-                // Animacao de andar, de cada inimigo e com a contagem de frames
-                // da planilha dele.
-                enemy.walkFrameTimer += enemyDeltaTime;
+                // Animacao de andar, de cada inimigo e na contagem de frames
+                // da planilha dele. Substitui o contador global, que com
+                // planilhas de 8, 10 e 12 frames nunca batia para todos.
+                enemy.walkFrameTimer += getWorldDeltaTime();
                 if (enemy.walkFrameTimer >= frameDuration) {
                     enemy.walkFrameTimer = 0.0f;
-                    enemy.walkFrame = (enemy.walkFrame + 1) % sprites.walkFrames;
+                    enemy.walkFrame++;
+
+                    if (enemy.walkFrame >= 1000)   // evita crescer sem limite
+                        enemy.walkFrame = 0;
                 }
 
                 switch (enemy.enemyState) {
                     case EnemyState::DYING: {
                         // Toca a animacao de morte UMA vez e trava no ultimo frame;
                         // dali em diante so conta o tempo caido no chao.
-                        // Quem nao tem planilha de morte cai direto no else e
-                        // some em fade.
-                        if (sprites.hasDead && enemy.deathFrame < sprites.deathFrames - 1) {
+                        if (enemy.deathFrame < enemySprites.deadFrames - 1) {
                             enemy.deathFrameTimer += getWorldDeltaTime();
 
                             if (enemy.deathFrameTimer >= frameDuration) {
@@ -1794,72 +2110,85 @@ int main() {
                     }
 
                     case EnemyState::ATTACKING: {
-                        // ---- avanco da animacao de ataque ----
+                        const EnemyAttackProfile profile = getAttackProfile(enemy.type);
+                        const float attackDeltaTime = getWorldDeltaTime();
+
+                        // ---- avanco da animacao ----
                         // Na derrapada a animacao para no ultimo frame ANTES do
                         // bote: o lobo fica agachado segurando a pose ate a hora
                         // de saltar, em vez de gastar a animacao toda freando.
-                        int lastFrame = sprites.attackFrames - 1;
-                        if (stats.leaps && enemy.attackPhase == ATTACK_WINDUP)
-                            lastFrame = stats.leapStartFrame - 1;
+                        int lastFrame = enemySprites.attackFrames - 1;
+                        if (profile.leaps && enemy.attackPhase == ATTACK_WINDUP)
+                            lastFrame = profile.leapStartFrame - 1;
 
-                        enemy.attackFrameTimer += enemyDeltaTime;
+                        enemy.attackFrameTimer += attackDeltaTime;
+
                         if (enemy.attackFrameTimer >= frameDuration) {
                             enemy.attackFrameTimer = 0.0f;
 
-                            if (enemy.attackFrame < lastFrame)
+                            if (enemy.attackFrame < lastFrame || !profile.leaps)
                                 enemy.attackFrame++;
                         }
 
-                        // ---- ATAQUE PARADO (zumbi) ----
-                        if (!stats.leaps) {
-                            if (enemy.attackFrame == stats.hitFrame &&
+                        // ---- ATAQUE PARADO (zumbi e minotauro) ----
+                        if (!profile.leaps) {
+                            if (enemy.attackFrame == profile.hitFrame &&
                                 !enemy.attackHasHit && GAME.gameState == PLAYING) {
                                 enemy.attackHasHit = true;
 
                                 float distance = Vector2DistanceSqr(
                                     enemy.body.position, player.body.position);
 
-                                if (distance <= stats.hitRange * stats.hitRange)
+                                if (distance <= profile.hitRange * profile.hitRange)
                                     damagePlayer(enemy.powerPoints);
                             }
 
-                            if (enemy.attackFrame >= sprites.attackFrames - 1) {
+                            if (enemy.attackFrame >= enemySprites.attackFrames) {
                                 enemy.attackFrame = 0;
                                 enemy.attackHasHit = false;
-                                enemy.enemyState = EnemyState::IDLE;
-                                enemy.idleTimer = stats.recoverTime;
+
+                                const bool boss =
+                                    enemy.type == MINOTAUR_1 ||
+                                    enemy.type == MINOTAUR_2 ||
+                                    enemy.type == MINOTAUR_3;
+                                enemy.enemyState = boss
+                                    ? EnemyState::SEARCHING
+                                    : EnemyState::IDLE;
+                                enemy.idleTimer = boss ? 0.0f : enemyAttackIdleTime;
                             }
                             break;
                         }
 
                         // ---- ATAQUE COM BOTE (lobo) ----
-                        enemy.attackPhaseTimer += enemyDeltaTime;
+                        enemy.attackPhaseTimer += attackDeltaTime;
 
                         switch (enemy.attackPhase) {
                             case ATTACK_WINDUP: {
                                 // A DERRAPADA: ele chega correndo e a velocidade
                                 // cai ate zero sem mudar de direcao. E isso que
                                 // da a freada nas patas da frente - ele continua
-                                // deslizando pra frente enquanto ja esta agachando.
+                                // deslizando enquanto ja esta agachando.
                                 float t = Clamp(
-                                    enemy.attackPhaseTimer / stats.windUpTime, 0.0f, 1.0f);
+                                    enemy.attackPhaseTimer / profile.windUpTime, 0.0f, 1.0f);
                                 float skidSpeed = enemy.attackSpeed * (1.0f - t);
 
                                 enemy.body.position = moveWithCollision(
                                     enemy.body.position,
-                                    Vector2Scale(enemy.attackDirection, skidSpeed * enemyDeltaTime),
+                                    Vector2Scale(enemy.attackDirection,
+                                        skidSpeed * attackDeltaTime),
                                     enemy.body.collider);
 
                                 // durante a freada ele ainda acompanha o player
                                 // com o olhar, mesmo ja derrapando
-                                enemy.facingLeft = player.body.position.x < enemy.body.position.x;
+                                enemy.facingLeft =
+                                    player.body.position.x < enemy.body.position.x;
 
-                                if (enemy.attackPhaseTimer >= stats.windUpTime) {
+                                if (enemy.attackPhaseTimer >= profile.windUpTime) {
                                     enemy.attackPhase = ATTACK_LEAP;
                                     enemy.attackPhaseTimer = 0.0f;
-                                    enemy.attackFrame = stats.leapStartFrame;
+                                    enemy.attackFrame = profile.leapStartFrame;
                                     enemy.attackFrameTimer = 0.0f;
-                                    enemy.attackSpeed = stats.leapSpeed;
+                                    enemy.attackSpeed = profile.leapSpeed;
                                     enemy.attackHasHit = false;
 
                                     // A direcao do bote e TRAVADA aqui, e so
@@ -1879,7 +2208,7 @@ int main() {
                                 enemy.body.position = moveWithCollision(
                                     enemy.body.position,
                                     Vector2Scale(enemy.attackDirection,
-                                        enemy.attackSpeed * enemyDeltaTime),
+                                        enemy.attackSpeed * attackDeltaTime),
                                     enemy.body.collider);
 
                                 // No bote o dano sai por CONTATO, nao por frame:
@@ -1892,7 +2221,7 @@ int main() {
                                     damagePlayer(enemy.powerPoints);
                                 }
 
-                                if (enemy.attackPhaseTimer >= stats.leapTime) {
+                                if (enemy.attackPhaseTimer >= profile.leapTime) {
                                     enemy.attackPhase = ATTACK_RECOVER;
                                     enemy.attackPhaseTimer = 0.0f;
                                 }
@@ -1900,9 +2229,9 @@ int main() {
                             }
 
                             case ATTACK_RECOVER: {
-                                // parado de propal: e a janela em que o player
-                                // consegue revidar depois de desviar
-                                if (enemy.attackPhaseTimer >= stats.recoverTime) {
+                                // parado de proposito: e a janela em que o
+                                // player consegue revidar depois de desviar
+                                if (enemy.attackPhaseTimer >= profile.recoverTime) {
                                     enemy.enemyState = EnemyState::SEARCHING;
                                     enemy.attackPhase = ATTACK_WINDUP;
                                     enemy.attackFrame = 0;
@@ -1917,7 +2246,7 @@ int main() {
                     }
 
                     case EnemyState::IDLE: {
-                        enemy.idleTimer -= enemyDeltaTime;
+                        enemy.idleTimer -= getWorldDeltaTime();
 
                         if (enemy.idleTimer <= 0.0f)
                             enemy.enemyState = EnemyState::SEARCHING;
@@ -1931,7 +2260,9 @@ int main() {
                         float distance = Vector2DistanceSqr(enemy.body.position, player.body.position);
 
                         // e portanto é importante lembrar de calcular o quadrado da distância que se deseja comparar:
-                        if (distance <= stats.triggerRange * stats.triggerRange) {
+                        const EnemyAttackProfile profile = getAttackProfile(enemy.type);
+
+                        if (distance <= profile.triggerRange * profile.triggerRange) {
                             enemy.enemyState = EnemyState::ATTACKING;
                             enemy.attackPhase = ATTACK_WINDUP;
                             enemy.attackFrame = 0;
@@ -1947,7 +2278,7 @@ int main() {
                             enemy.attackDirection = Vector2Length(toPlayer) > 0.0f
                                 ? Vector2Normalize(toPlayer)
                                 : Vector2{ 1.0f, 0.0f };
-                            enemy.attackSpeed = stats.speed * 60.0f;   // px/s da corrida
+                            enemy.attackSpeed = enemy.body.speed * 60.0f;   // px/s da corrida
                         } else if (CheckCollisionPointRec(enemy.body.position, visibleWorld)) {
                             enemy.enemyState = EnemyState::SEARCHING;
                         } else {
@@ -2030,31 +2361,79 @@ int main() {
         camera.target = (Vector2){player.body.position.x, player.body.position.y};
 
         if (GAME.gameState == PLAYING || GAME.gameState == PLAYER_DYING) {
+            GAME.axeCooldownTimer =
+                fmaxf(0.0f, GAME.axeCooldownTimer - getWorldDeltaTime());
+            GAME.axeSwingTimer =
+                fmaxf(0.0f, GAME.axeSwingTimer - getWorldDeltaTime());
+
             // ---------------- CADENCIA DE TIRO ----------------
-            // O timer conta pra baixo todo frame e so libera outro disparo quando
-            // chega a zero. Segurando o botao, sai uma rajada no ritmo do
-            // attackDelay; como ele comeca em zero, o primeiro tiro e imediato.
+            // O timer conta pra baixo todo frame e so libera outro disparo
+            // quando chega a zero. Segurando o botao, sai uma rajada no ritmo
+            // do attackDelay; como ele comeca em zero, o primeiro tiro e imediato.
             if (player.attackTimer > 0.0f)
                 player.attackTimer -= getWorldDeltaTime();
 
-            // Atirar so enquanto vivo; as balas ja no ar seguem na camera lenta.
-            // Usa frameState (e nao GAME.gameState): despausando com um clique, o
-            // mesmo frame nao pode ja sair atirando na direcao do botao.
-            if (frameState == PLAYING && IsCursorOnScreen() &&
-                IsMouseButtonDown(MOUSE_BUTTON_LEFT) && player.attackTimer <= 0.0f) {
-
+            // atirar so enquanto vivo; as balas ja no ar seguem na camera lenta
+            if (GAME.gameState == PLAYING && player.attackTimer <= 0.0f &&
+                IsCursorOnScreen() && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
                 player.attackTimer = player.attackDelay;
 
-                Vector2 direction = Vector2Normalize(Vector2Subtract(mouseWorld, player.body.position));
+                Vector2 shotDirection =
+                    Vector2Subtract(mouseWorld, player.body.position);
+                float shotLength = Vector2Length(shotDirection);
 
-                Projectile p;
-                p.body.position = Vector2Add(player.body.position, player.projectileOffset);
-                p.body.speed    = 10.0f;
-                p.direction     = direction;
-                p.damage        = player.attackPower;   // upgrade de ataque entra aqui
-                p.body.collider.offset = { 0, 0 };
-                p.body.collider.size = { 10, 8 };
-                GAME.projectiles.push_back(p);
+                if (shotLength > 0.0f) {
+                    shotDirection = Vector2Scale(shotDirection, 1.0f / shotLength);
+
+                    Projectile p;
+                    p.body.position = Vector2Add(player.body.position, player.projectileOffset);
+                    p.body.speed    = 10.0f;
+                    p.direction     = shotDirection;
+                    p.damage        = player.attackPower;   // upgrade de ataque entra aqui
+                    p.body.collider.offset = { 0, 0 };
+                    p.body.collider.size = { 10, 8 };
+                    GAME.projectiles.push_back(p);
+                }
+            }
+
+            // Botao direito usa o machado sem substituir a arma a distancia.
+            if (GAME.gameState == PLAYING && GAME.axeOwned &&
+                IsCursorOnScreen() && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) &&
+                GAME.axeCooldownTimer <= 0.0f) {
+                Vector2 attackDirection =
+                    Vector2Subtract(mouseWorld, player.body.position);
+                float attackLength = Vector2Length(attackDirection);
+
+                if (attackLength > 0.0f) {
+                    attackDirection = Vector2Scale(attackDirection, 1.0f / attackLength);
+                    GAME.axeSwingDirection = attackDirection;
+                    float attackCos = cosf(axeAttackAngle * DEG2RAD);
+                    GAME.axeCooldownTimer = axeAttackCooldown;
+                    GAME.axeSwingTimer = axeSwingDuration;
+
+                    for (int i = (int)GAME.enemies.size() - 1; i >= 0; i--) {
+                        Enemy& enemy = GAME.enemies[i];
+
+                        if (enemy.enemyState == EnemyState::DYING)
+                            continue;
+
+                        Vector2 toEnemy =
+                            Vector2Subtract(enemy.body.position, player.body.position);
+                        float distance = Vector2Length(toEnemy);
+
+                        if (distance > 0.0f && distance <= axeAttackRange) {
+                            Vector2 enemyDirection =
+                                Vector2Scale(toEnemy, 1.0f / distance);
+                            float directionDot =
+                                Vector2DotProduct(attackDirection, enemyDirection);
+
+                            if (directionDot >= attackCos) {
+                                enemy.healthPoints -= axeAttackDamage;
+                                enemy.hitFlashTimer = 0.12f;
+                            }
+                        }
+                    }
+                }
             }
 
             for (int i = (int)GAME.projectiles.size() - 1; i >= 0; i--) {
@@ -2080,8 +2459,8 @@ int main() {
                             enemy.healthPoints -= bullet.damage;
 
                             // A faisca nasce no CENTRO DA SOBREPOSICAO das duas
-                            // hitboxes, e nao no centro da bala: assim ela
-                            // aparece encostada no inimigo, e nao dentro dele.
+                            // hitboxes, e nao no centro da bala: assim aparece
+                            // encostada no inimigo, e nao dentro dele.
                             Rectangle overlap = GetCollisionRec(bulletBox, enemyBox);
                             spawnImpact(
                                 (Vector2){ overlap.x + overlap.width / 2.0f,
@@ -2114,7 +2493,6 @@ int main() {
 
             // ---- FAISCAS DE IMPACTO ----
             // Puramente visuais: tocam a animacao uma vez e saem do vetor.
-            // De tras para frente porque a lista encolhe durante o laco.
             for (int i = (int)GAME.impacts.size() - 1; i >= 0; i--) {
                 Impact& impact = GAME.impacts[i];
 
@@ -2152,10 +2530,15 @@ int main() {
                     GAME.afterimages.erase(GAME.afterimages.begin() + i);
             }
 
+            int normalZombiesKilledThisFrame = 0;
+
             // Inimigo sem vida entra em DYING (perde a hitbox e para de agir);
             // so sai do vetor depois da animacao + o tempo caido no chao.
             for (int i = (int)GAME.enemies.size() - 1; i >= 0; i--) {
                 Enemy& enemy = GAME.enemies[i];
+
+                enemy.hitFlashTimer =
+                    fmaxf(0.0f, enemy.hitFlashTimer - getWorldDeltaTime());
 
                 if (enemy.healthPoints <= 0 && enemy.enemyState != EnemyState::DYING) {
                     enemy.enemyState = EnemyState::DYING;
@@ -2163,6 +2546,19 @@ int main() {
                     enemy.deathFrameTimer = 0.0f;
                     enemy.deathHoldTimer = 0.0f;
                     enemy.body.collider.size = { 0.0f, 0.0f };   // sem hitbox a partir daqui
+
+                    if (enemy.type == ZOMBIE)
+                        normalZombiesKilledThisFrame++;
+
+                    // So o PRIMEIRO minotauro larga o machado. Antes era um
+                    // "else" solto, que pegava tudo que nao fosse zumbi - e com
+                    // a chegada do lobo isso passou a incluir lobo tambem.
+                    if (enemy.type == MINOTAUR_1 && !GAME.axeDropped) {
+                        AxeDrop axe;
+                        axe.position = Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f });
+                        GAME.axeDrops.push_back(axe);
+                        GAME.axeDropped = true;
+                    }
 
                     // Sorteio do drop de ouro. Os dois niveis entram aqui: um na
                     // chance, outro na quantidade (ambos em 0 ate o ramo existir).
@@ -2184,8 +2580,23 @@ int main() {
                 }
 
                 if (enemy.enemyState == EnemyState::DYING &&
-                    enemy.deathHoldTimer >= getEnemyStats(enemy.type).deathHoldTime) {
+                    enemy.deathHoldTimer >= getEnemyDeathHoldTime(enemy.type)) {
                     GAME.enemies.erase(GAME.enemies.begin() + i);
+                }
+            }
+
+            for (int i = 0; i < normalZombiesKilledThisFrame; i++) {
+                GAME.normalZombiesKilled++;
+
+                if (GAME.bossesSpawned < 3 &&
+                    GAME.normalZombiesKilled == (GAME.bossesSpawned + 1) * 100) {
+                    EnemyType bossType = (EnemyType)(MINOTAUR_1 + GAME.bossesSpawned);
+                    spawnEnemy(GAME.enemies, bossType);
+                    GAME.bossesSpawned++;
+                } else {
+                    for(int i = 0; i < 3; i++){
+                        spawnEnemy(GAME.enemies, ZOMBIE);
+                    }
                 }
             }
 
@@ -2230,6 +2641,16 @@ int main() {
                         GAME.goldDrops.erase(GAME.goldDrops.begin() + i);
                     }
                 }
+
+                for (int i = (int)GAME.axeDrops.size() - 1; i >= 0; i--) {
+                    AxeDrop& drop = GAME.axeDrops[i];
+                    drop.bobTimer += getWorldDeltaTime();
+
+                    if (Vector2Distance(drop.position, playerCenter) <= axePickupRadius) {
+                        GAME.axeDrops.erase(GAME.axeDrops.begin() + i);
+                        GAME.axeOwned = true;
+                    }
+                }
             }
 
         }
@@ -2238,7 +2659,10 @@ int main() {
 
         // Draw
         //----------------------------------------------------------------------------------
-        BeginDrawing();
+        // Tudo daqui para baixo e desenhado DENTRO da textura de 1280x720, e nao
+        // direto na janela. Por isso o desenho todo seguiu igual: aqui dentro a
+        // "tela" tem sempre 1280x720, qualquer que seja o tamanho da janela.
+        BeginTextureMode(screenTarget);
 
             ClearBackground(BLACK);
             // O menu tambem e desenhado por tras das configuracoes abertas por ele,
@@ -2330,10 +2754,7 @@ int main() {
                 // entao nao deve parecer igual aos outros.
                 bool quitHovered = menuButtonsActive &&
                     CheckCollisionPointRec(mousePosition, quitButton);
-                DrawRectangleRec(
-                    quitButton,
-                    quitHovered ? RED : MAROON
-                );
+                DrawRectangleRec(quitButton, quitHovered ? RED : MAROON);
                 DrawRectangleLinesEx(quitButton, 3.0f, WHITE);
                 DrawText(
                     "SAIR",
@@ -2343,6 +2764,19 @@ int main() {
                     20,
                     WHITE
                 );
+
+                // Aviso do reset e a confirmacao de que ele aconteceu. Sem isso
+                // o CTRL+F12 apaga tudo sem dar nenhum sinal na tela.
+                // Preso ao menuButtonsActive: com as configuracoes abertas por
+                // cima, a tecla nao responde, entao a dica nao deve aparecer.
+                if (menuButtonsActive)
+                    DrawText("CTRL+F12 - Resetar o save",
+                        10, GAME.screen.Height - 28, 18, Fade(WHITE, 0.6f));
+
+                if (menuButtonsActive && saveResetMessageTimer > 0.0f)
+                    DrawText("SAVE RESETADO",
+                        (int)GAME.screen.Center.x - MeasureText("SAVE RESETADO", 24) / 2,
+                        (int)GAME.screen.Center.y + 210, 24, GOLD);
             } else if (GAME.gameState == INSTRUCTIONS) {
                 DrawTexturePro(
                     menuBackground,
@@ -2359,26 +2793,26 @@ int main() {
 
                 DrawText("INSTRUCOES",
                     (int)GAME.screen.Center.x - MeasureText("INSTRUCOES", 36) / 2,
-                    (int)instructionsPanel.y + 25, 36, WHITE);
+                    (int)instructionsPanel.y + 20, 36, WHITE);
 
                 // ---- controles, em duas colunas ----
                 DrawText("CONTROLES", (int)instructionsPanel.x + 60,
-                    (int)instructionsPanel.y + 80, 24, GOLD);
+                    (int)instructionsPanel.y + 72, 24, GOLD);
 
                 for (int i = 0; i < controlCount; i++) {
-                    int lineY = (int)instructionsPanel.y + 115 + i * 24;
+                    int lineY = (int)instructionsPanel.y + 106 + i * 24;
 
                     DrawText(controlKeys[i], (int)instructionsPanel.x + 70, lineY, 20, LIGHTGRAY);
-                    DrawText(controlActions[i], (int)instructionsPanel.x + 260, lineY, 20, WHITE);
+                    DrawText(controlActions[i], (int)instructionsPanel.x + 290, lineY, 20, WHITE);
                 }
 
                 // ---- como jogar ----
                 DrawText("COMO JOGAR", (int)instructionsPanel.x + 60,
-                    (int)instructionsPanel.y + 340, 24, GOLD);
+                    (int)instructionsPanel.y + 390, 24, GOLD);
 
                 for (int i = 0; i < howToPlayCount; i++) {
                     DrawText(howToPlayLines[i], (int)instructionsPanel.x + 70,
-                        (int)instructionsPanel.y + 375 + i * 23, 18, LIGHTGRAY);
+                        (int)instructionsPanel.y + 424 + i * 23, 18, LIGHTGRAY);
                 }
 
                 bool backHovered =
@@ -2552,6 +2986,20 @@ int main() {
                         DrawText(status, textX, textY, textSize, statusColor);
                     }
                 }
+
+                const bool backButtonHovered =
+                    CheckCollisionPointRec(GetMousePosition(), statusTreeBackButton);
+                DrawRectangleRec(statusTreeBackButton,
+                    backButtonHovered ? MAROON : RED);
+                DrawRectangleLinesEx(statusTreeBackButton, 2.0f, WHITE);
+                DrawText(
+                    "VOLTAR",
+                    (int)(statusTreeBackButton.x + statusTreeBackButton.width / 2.0f) -
+                        MeasureText("VOLTAR", 20) / 2,
+                    (int)statusTreeBackButton.y + 12,
+                    20,
+                    WHITE
+                );
             } else if (GAME.gameState == MAP) {
                 DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, YELLOW);
                 DrawTextPro(GetFontDefault(), "MAPA", GAME.screen.Center, (Vector2){60, 20}, 0.0f, 40.0f, 5.0f, BLACK);
@@ -2621,6 +3069,38 @@ int main() {
                             if (GAME.debugModeON)
                                 DrawCircleLines((int)drop.position.x, (int)drop.position.y,
                                     goldMagnetRadius, YELLOW);
+                        }
+                    }
+
+                    if (drawEntities) {
+                        for (const AxeDrop& drop : GAME.axeDrops) {
+                            float bob = sinf(drop.bobTimer * 5.0f) * 3.0f;
+                            DrawTexturePro(
+                                effectsSprites.axe,
+                                (Rectangle){
+                                    0.0f,
+                                    0.0f,
+                                    (float)effectsSprites.axe.width,
+                                    (float)effectsSprites.axe.height
+                                },
+                                (Rectangle){
+                                    drop.position.x - 20.0f,
+                                    drop.position.y - 20.0f + bob,
+                                    40.0f,
+                                    40.0f
+                                },
+                                (Vector2){ 0.0f, 0.0f },
+                                0.0f,
+                                WHITE
+                            );
+
+                            if (GAME.debugModeON)
+                                DrawCircleLines(
+                                    (int)drop.position.x,
+                                    (int)drop.position.y,
+                                    axePickupRadius,
+                                    YELLOW
+                                );
                         }
                     }
 
@@ -2743,6 +3223,28 @@ int main() {
                         }
                     }
 
+                    // ---- FAISCAS DE IMPACTO ----
+                    // Por ultimo, em cima de tudo: e um flash, nao um objeto
+                    // do mundo, entao nao entra na ordenacao por Y.
+                    if (drawEntities) {
+                        float sparkFrameWidth =
+                            (float)effectsSprites.hitSpark.width / effectsSprites.hitSparkFrames;
+                        float sparkFrameHeight = (float)effectsSprites.hitSpark.height;
+
+                        for (const Impact& impact : GAME.impacts) {
+                            DrawTexturePro(
+                                effectsSprites.hitSpark,
+                                (Rectangle){ impact.currentFrame * sparkFrameWidth, 0.0f,
+                                             sparkFrameWidth, sparkFrameHeight },
+                                (Rectangle){ impact.position.x, impact.position.y,
+                                             impactSize, impactSize },
+                                (Vector2){ impactSize / 2.0f, impactSize / 2.0f },
+                                impact.rotation,
+                                WHITE
+                            );
+                        }
+                    }
+
                     // ---- BARRA DE DASH ----
                     // Desenhada no MUNDO (dentro do BeginMode2D) e nao no HUD,
                     // para acompanhar o player. Fica acima da cabeca dele.
@@ -2766,31 +3268,46 @@ int main() {
                             Fade(WHITE, fade));
                     }
 
-                    // ---- FAISCAS DE IMPACTO ----
-                    // Por ultimo, em cima de tudo: e um flash, nao um objeto do
-                    // mundo, entao nao entra na ordenacao por Y.
-                    if (drawEntities) {
-                        float sparkFrameWidth =
-                            (float)effectsSprites.hitSpark.width / effectsSprites.hitSparkFrames;
-                        float sparkFrameHeight = (float)effectsSprites.hitSpark.height;
+                    if (GAME.axeOwned && GAME.axeSwingTimer > 0.0f) {
+                        float baseAngle =
+                            atan2f(GAME.axeSwingDirection.y, GAME.axeSwingDirection.x);
+                        float swingProgress =
+                            1.0f - Clamp(GAME.axeSwingTimer / axeSwingDuration, 0.0f, 1.0f);
 
-                        for (const Impact& impact : GAME.impacts) {
-                            DrawTexturePro(
-                                effectsSprites.hitSpark,
-                                (Rectangle){ impact.currentFrame * sparkFrameWidth, 0.0f,
-                                             sparkFrameWidth, sparkFrameHeight },
-                                (Rectangle){ impact.position.x, impact.position.y,
-                                             impactSize, impactSize },
-                                // pivo no centro: e em volta dele que a faisca gira
-                                (Vector2){ impactSize / 2.0f, impactSize / 2.0f },
-                                impact.rotation,
-                                WHITE
-                            );
+                        Vector2 previousPoint = player.body.position;
+                        for (int step = -6; step <= 6; step++) {
+                            float angleOffset = (float)step / 6.0f * axeAttackAngle * DEG2RAD;
+                            float angle =
+                                baseAngle - axeAttackAngle * DEG2RAD +
+                                swingProgress * 2.0f * axeAttackAngle * DEG2RAD +
+                                angleOffset * 0.45f;
+                            Vector2 point = {
+                                player.body.position.x + cosf(angle) * axeAttackRange,
+                                player.body.position.y + sinf(angle) * axeAttackRange
+                            };
+
+                            if (step > -6)
+                                DrawLineEx(previousPoint, point, 5.0f,
+                                    step == 0 ? RAYWHITE : ORANGE);
+
+                            previousPoint = point;
                         }
-                    }
 
-                    if (GAME.gameState == INVENTORY) {
-                        DrawRectangle((camera.target.x - GAME.screen.Center.x + GAME.screen.Width/10.0f), (camera.target.y - GAME.screen.Center.y + GAME.screen.Height/10.0f), 8.0f * GAME.screen.Width/10.0f, 8.0f * GAME.screen.Height/10.0f, BLACK);
+                        float centralAngle =
+                            baseAngle - axeAttackAngle * DEG2RAD +
+                            swingProgress * 2.0f * axeAttackAngle * DEG2RAD;
+                        Vector2 slashEnd = {
+                            player.body.position.x + cosf(centralAngle) * (axeAttackRange + 12.0f),
+                            player.body.position.y + sinf(centralAngle) * (axeAttackRange + 12.0f)
+                        };
+                        DrawLineEx(player.body.position, slashEnd, 8.0f,
+                            Fade(RAYWHITE, 0.95f));
+                        DrawCircleLines(
+                            (int)player.body.position.x,
+                            (int)player.body.position.y,
+                            axeAttackRange,
+                            Fade(YELLOW, 0.75f)
+                        );
                     }
 
                 EndMode2D();
@@ -2804,14 +3321,14 @@ int main() {
                     DrawText("PAUSADO", 555, 185, 36, WHITE);
 
                     const Rectangle pauseButtons[] = {
-                        resumeButton, menuButton, settingsButton
+                        resumeButton, restartButton, menuButton, settingsButton
                     };
                     const char* pauseLabels[] = {
-                        "VOLTAR AO JOGO", "VOLTAR AO MENU", "CONFIGURACOES"
+                        "VOLTAR AO JOGO", "REINICIAR", "VOLTAR AO MENU", "CONFIGURACOES"
                     };
                     const Vector2 mousePosition = GetMousePosition();
 
-                    for (int i = 0; i < 3; i++) {
+                    for (int i = 0; i < 4; i++) {
                         bool hovered = CheckCollisionPointRec(mousePosition, pauseButtons[i]);
                         DrawRectangleRec(pauseButtons[i], hovered ? BLUE : DARKBLUE);
                         DrawRectangleLinesEx(pauseButtons[i], 2.0f, WHITE);
@@ -2838,6 +3355,28 @@ int main() {
                         14, GOLD);
                     DrawCircleLines((int)sliderPosition, (int)(musicSlider.y + musicSlider.height / 2.0f),
                         14, WHITE);
+                    // ---- caixa de tela cheia ----
+                    const Vector2 settingsCursor = GetMousePosition();
+                    bool fullscreenHovered =
+                        CheckCollisionPointRec(settingsCursor, fullscreenHitArea);
+
+                    DrawRectangleRec(fullscreenBox, fullscreenHovered ? GRAY : DARKGRAY);
+                    DrawRectangleLinesEx(fullscreenBox, 2.0f, WHITE);
+
+                    // o "tique" e um V desenhado com duas linhas
+                    if (fullscreenEnabled) {
+                        DrawLineEx(
+                            (Vector2){ fullscreenBox.x + 5.0f, fullscreenBox.y + 13.0f },
+                            (Vector2){ fullscreenBox.x + 11.0f, fullscreenBox.y + 19.0f },
+                            3.0f, GREEN);
+                        DrawLineEx(
+                            (Vector2){ fullscreenBox.x + 11.0f, fullscreenBox.y + 19.0f },
+                            (Vector2){ fullscreenBox.x + 21.0f, fullscreenBox.y + 7.0f },
+                            3.0f, GREEN);
+                    }
+
+                    DrawText("TELA CHEIA",
+                        (int)fullscreenBox.x + 40, (int)fullscreenBox.y + 4, 22, WHITE);
 
                     const Vector2 mousePosition = GetMousePosition();
                     bool hovered = CheckCollisionPointRec(mousePosition, settingsBackButton);
@@ -2875,29 +3414,102 @@ int main() {
                 DrawText(TextFormat("GOLD: %d", GAME.gold), GAME.screen.Width - 180, 20, 24, GOLD);
             if (GAME.gameState == PLAYING || GAME.gameState == PAUSED ||
                 GAME.gameState == PLAYER_DYING) {
-                DrawRectangle(7, 7, 75, 25, WHITE);
-                DrawText(TextFormat("HP: %u", player.healthPoints), 10, 10, 20, RED);
+                const int healthBarX = 10;
+                const int healthBarY = 10;
+                const int healthBarWidth = 220;
+                const int healthBarHeight = 28;
+                const float healthRatio = player.maxHealthPoints > 0
+                    ? Clamp((float)player.healthPoints / player.maxHealthPoints, 0.0f, 1.0f)
+                    : 0.0f;
+                const int filledHealthWidth =
+                    (int)((healthBarWidth - 4) * healthRatio);
 
-                const char* goldText = TextFormat("OURO: %d", GAME.gold);
-                DrawRectangle(7, 37, MeasureText(goldText, 20) + 10, 25, WHITE);
-                DrawText(goldText, 10, 40, 20, ORANGE);
+                DrawRectangle(healthBarX - 2, healthBarY - 2,
+                    healthBarWidth + 4, healthBarHeight + 4, Fade(BLACK, 0.7f));
+                DrawRectangle(healthBarX, healthBarY,
+                    healthBarWidth, healthBarHeight, Fade(MAROON, 0.65f));
+                if (filledHealthWidth > 0) {
+                    DrawRectangle(healthBarX + 2, healthBarY + 2,
+                        filledHealthWidth, healthBarHeight - 4, RED);
+                    DrawRectangle(healthBarX + 2, healthBarY + 2,
+                        filledHealthWidth, 5, Fade(WHITE, 0.25f));
+                }
+                DrawRectangleLinesEx(
+                    (Rectangle){ (float)healthBarX, (float)healthBarY,
+                        (float)healthBarWidth, (float)healthBarHeight },
+                    2.0f,
+                    WHITE
+                );
+
+                DrawTexturePro(
+                    skullIcon,
+                    (Rectangle){ 0.0f, 0.0f, (float)skullIcon.width, (float)skullIcon.height },
+                    (Rectangle){ (float)GAME.screen.Width -38.0f, 14.0f, 28.0f, 28.0f },
+                    (Vector2){ 0, 0 },
+                    0.0f,
+                    WHITE
+                );
+                DrawText(TextFormat("%d", GAME.normalZombiesKilled), GAME.screen.Width - 65, 20, 24, WHITE);
+
+                DrawTexturePro(
+                    effectsSprites.coin,
+                    (Rectangle){ 2.0f, 0.0f, 13.0f, 13.0f },
+                    (Rectangle){ 12.0f, 49.0f, 28.0f, 28.0f },
+                    (Vector2){ 0, 0 },
+                    0.0f,
+                    WHITE
+                );
+                DrawText(TextFormat("%d", GAME.runGold), 48, 53, 22, GOLD);
                 if (GAME.debugModeON) {
                     if (GAME.gameState == PLAYING)
                         DrawLineV(Vector2Add(GAME.screen.Center, player.projectileOffset), mouseScreen, RED);
                     DrawText(TextFormat("seed: %u", GAME.seed), GAME.screen.Width - 180, 10, 20, WHITE);      // Debug: escreve a seed no canto da tela
                 }
             }
+        EndTextureMode();
+
+        // ---------------- A TEXTURA DO JOGO NA JANELA ----------------
+        // Unico lugar que desenha em coordenada de janela de verdade: joga os
+        // 1280x720 centralizados, no maior tamanho que couber, e o que sobra
+        // nas laterais (ou em cima e embaixo) fica preto.
+        BeginDrawing();
+            ClearBackground(BLACK);   // as barras do letterbox
+
+            DrawTexturePro(
+                screenTarget.texture,
+                // Altura NEGATIVA de proposito: render texture vem espelhada no
+                // eixo Y pelo OpenGL. Sem o sinal, o jogo aparece de cabeca para baixo.
+                (Rectangle){
+                    0.0f,
+                    0.0f,
+                    (float)screenTarget.texture.width,
+                    -(float)screenTarget.texture.height
+                },
+                (Rectangle){
+                    viewOffsetX,
+                    viewOffsetY,
+                    GAME.screen.Width * viewScale,
+                    GAME.screen.Height * viewScale
+                },
+                (Vector2){ 0.0f, 0.0f },
+                0.0f,
+                WHITE
+            );
         EndDrawing();
     }
 
     // De-Initialization
     //--------------------------------------------------------------------------------------
-    saveMusicVolume(musicVolume);   // garante o volume salvo mesmo fechando pelo X
+    saveSettings(musicVolume, fullscreenEnabled);   // garante o volume salvo mesmo fechando pelo X
+    saveGame();                     // ouro e niveis da arvore, mesmo fechando pelo X
+
+    UnloadRenderTexture(screenTarget);
 
     UnloadTexture(background);
     UnloadTexture(menuBackground);
     UnloadTexture(skillTreeBackground);
     UnloadTexture(defenseStatsIcon);
+    UnloadTexture(skullIcon);
 
     UnloadTexture(kitsuneSprites.idle);
     UnloadTexture(kitsuneSprites.run);
@@ -2920,16 +3532,37 @@ int main() {
     UnloadTexture(propSprites.rock);
 
     UnloadTexture(zombieSprites.walk);
+    UnloadTexture(zombieSprites.idle);
     UnloadTexture(zombieSprites.attack);
     UnloadTexture(zombieSprites.dead);
+    UnloadTexture(minotaur1Sprites.walk);
+    UnloadTexture(minotaur1Sprites.idle);
+    UnloadTexture(minotaur1Sprites.attack);
+    UnloadTexture(minotaur1Sprites.dead);
+    UnloadTexture(minotaur2Sprites.walk);
+    UnloadTexture(minotaur2Sprites.idle);
+    UnloadTexture(minotaur2Sprites.attack);
+    UnloadTexture(minotaur2Sprites.dead);
+    UnloadTexture(minotaur3Sprites.walk);
+    UnloadTexture(minotaur3Sprites.idle);
+    UnloadTexture(minotaur3Sprites.attack);
+    UnloadTexture(minotaur3Sprites.dead);
 
+    UnloadTexture(propSprites.bush);
+    UnloadTexture(propSprites.rock);
+    UnloadTexture(propSprites.tree1);
+    UnloadTexture(propSprites.tree2);
+
+    UnloadTexture(effectsSprites.coin);
+    UnloadTexture(effectsSprites.axe);
+    UnloadTexture(effectsSprites.hitSpark);
+    UnloadTexture(effectsSprites.dashTrail);
+
+    // O lobo nao tem Dead.png: wolfSprites.dead aponta para a MESMA textura do
+    // idle. Descarregar os dois daria UnloadTexture duas vezes no mesmo id.
     UnloadTexture(wolfSprites.idle);
     UnloadTexture(wolfSprites.walk);
     UnloadTexture(wolfSprites.attack);
-
-    UnloadTexture(effectsSprites.coin);
-    UnloadTexture(effectsSprites.hitSpark);
-    UnloadTexture(effectsSprites.dashTrail);
 
     UnloadMusicStream(menuMusic);
     UnloadMusicStream(gameMusic);
