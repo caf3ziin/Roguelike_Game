@@ -27,6 +27,7 @@ const Upgrade UPGRADES[UPGRADE_COUNT] = {
     { "INVESTIDA",    "o dash fere quem for atravessado",   3 },
     { "VAMPIRISMO",   "+2 de vida por inimigo morto",       5 },
     { "SMG",          "dispara 2x mais rapido, metade do dano", 1, UP_MULTISHOT },
+    { "REGENERACAO",  "+0.5 de vida por segundo",           4 },
 };
 
 // ---------------------------------------------------------------------------
@@ -38,6 +39,9 @@ const Upgrade UPGRADES[UPGRADE_COUNT] = {
 XpReward getEnemyXpReward(EnemyType type) {
     switch (type) {
         case WOLF:       return {   5,   9 };
+        // Esqueleto morre mais facil que o zumbi, entao vale um pouco menos:
+        // o que ele acrescenta de xp por minuto vem da quantidade.
+        case SKELETON:   return {   2,   4 };
         case MINOTAUR_1: return {  60,  90 };
         case MINOTAUR_2: return { 100, 140 };
         case MINOTAUR_3: return { 150, 200 };
@@ -73,6 +77,31 @@ float wolfSpawnChance(int enemiesKilled) {
         : 1.0f;
 
     return wolfChanceAtUnlock + (wolfChanceMax - wolfChanceAtUnlock) * progress;
+}
+
+float skeletonSpawnChance(int enemiesKilled) {
+    const float progress = skeletonRampKills > 0
+        ? Clamp((float)enemiesKilled / (float)skeletonRampKills, 0.0f, 1.0f)
+        : 1.0f;
+
+    return skeletonChanceStart +
+           (skeletonChanceMax - skeletonChanceStart) * progress;
+}
+
+EnemyType rollNormalEnemy(int enemiesKilled, float roll) {
+    // Faixas acumuladas na MESMA sorteada: lobo primeiro, esqueleto depois, e o
+    // que sobrar e zumbi. Com uma sorteada so, as fatias nunca se somam acima
+    // de 1 por acidente - o maximo que acontece e sobrar menos zumbi.
+    const float wolfChance     = wolfSpawnChance(enemiesKilled);
+    const float skeletonChance = skeletonSpawnChance(enemiesKilled);
+
+    if (roll < wolfChance)
+        return WOLF;
+
+    if (roll < wolfChance + skeletonChance)
+        return SKELETON;
+
+    return ZOMBIE;
 }
 
 int xpToNextLevel(int level) {
@@ -256,6 +285,10 @@ void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run) {
             // tambem, para o SMG nao furar o teto pratico de tiros por segundo.
             stats.attackDelay = fmaxf(attackDelayFloor, stats.attackDelay * 0.5f);
             stats.damageScale *= 0.5f;
+            break;
+
+        case UP_REGEN:
+            stats.healthRegen += healthRegenPerStack;
             break;
 
         default:

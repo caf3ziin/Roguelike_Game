@@ -137,6 +137,13 @@ struct Enemy {
     float deathHoldTimer = 0.0f;
 
     float hitFlashTimer = 0.0f;
+
+    // Tempo que ainda falta da animacao de dano. Vale so para quem tem planilha
+    // de dano (hoje, o esqueleto). E puramente visual: nao vira estado, nao
+    // interrompe o ataque e nao para o inimigo de andar - fosse um EnemyState,
+    // cada regra de movimento, ataque e morte teria de aprender a conviver com
+    // ele, e um tranco de 0,26s nao justifica esse preco.
+    float hitAnimTimer = 0.0f;
 };
 
 // Ouro largado no chao por um inimigo morto. Fica parado ate o player chegar
@@ -425,6 +432,26 @@ PlayerSprites kitsuneSprites;
 PlayerSprites gangsterSprites;
 PlayerSprites soldierSprites;
 
+// Geometria de UMA planilha de animacao.
+//
+// Ate o esqueleto chegar, toda planilha de inimigo era 128x128 com o boneco
+// centrado, e quem desenhava podia usar 128 na marra. As do esqueleto mudam de
+// tamanho de quadro A CADA animacao (24x32 parado, 43x37 atacando), entao o
+// tamanho do quadro passou a vir junto com a planilha.
+//
+// So o tamanho nao bastaria: desenhar o quadro centrado faria o esqueleto
+// saltar de lugar na troca de animacao, porque o quadro de ataque e largo por
+// causa da ARMA e o corpo nao fica no meio dele. Por isso cada planilha carrega
+// tambem a sua ancora: o ponto do quadro que o desenho prega sempre no mesmo
+// lugar do mundo. Com a ancora certa, o boneco fica firme e so a arma varre.
+struct SpriteFrame {
+    float width  = 128.0f;
+    float height = 128.0f;
+
+    float anchorX = 64.0f;    // coluna do centro do CORPO dentro do quadro
+    float anchorY = 128.0f;   // linha que encosta no chao (base do quadro)
+};
+
 struct EnemySprites {
     Texture2D walk;
     Texture2D idle;
@@ -434,9 +461,39 @@ struct EnemySprites {
     int idleFrames = 1;
     int attackFrames = 1;
     int deadFrames = 1;
+
+    // Planilha de dano. So o esqueleto tem, por enquanto; nos outros fica com
+    // hitFrames = 0, e quem desenha simplesmente nao troca para ela.
+    Texture2D hit;
+    int hitFrames = 0;
+
+    // Geometria de cada animacao. O padrao ja e o 128x128 centrado de antes,
+    // entao zumbi, lobo e minotauro continuam valendo sem configurar nada.
+    SpriteFrame walkGeometry;
+    SpriteFrame idleGeometry;
+    SpriteFrame attackGeometry;
+    SpriteFrame deadGeometry;
+    SpriteFrame hitGeometry;
+
+    // Quanto a planilha e esticada na tela, e a que distancia abaixo da posicao
+    // do inimigo fica o chao em que ele pisa. Os dois substituem o antigo
+    // "spriteSize" chaveado por tipo dentro do desenho.
+    float drawScale    = 0.75f;   // 96/128: o tamanho em que o zumbi ja aparecia
+    float groundOffset = 48.0f;
+
+    // Quanto dura CADA quadro deste inimigo. Era um 0,1s unico para todo mundo,
+    // o que funcionava com planilhas de 4 a 12 quadros. A de ataque do
+    // esqueleto tem 18: no ritmo antigo, um golpe levaria 1,8s e ele quase nao
+    // conseguiria atacar.
+    float animDuration = 0.1f;
 };
 EnemySprites zombieSprites;
 EnemySprites wolfSprites;
+EnemySprites skeletonSprites;
+
+// Quanto tempo o inimigo mostra a planilha de dano depois de levar um tiro.
+// Curto de proposito: e um tranco, nao uma pausa.
+const float enemyHitAnimTime = 0.26f;
 EnemySprites minotaur1Sprites;
 EnemySprites minotaur2Sprites;
 EnemySprites minotaur3Sprites;
@@ -587,6 +644,15 @@ Enemy createEnemy(EnemyType type) {
             enemy.powerPoints = 8;
             break;
 
+        case SKELETON:
+            // O inimigo de horda: anda bem mais que o zumbi (2,0) sem chegar no
+            // lobo (3,5), e ainda fica abaixo do player (3,8), entao da para
+            // fugir correndo - so que por pouco, e so de um de cada vez.
+            enemy.body.speed = 2.9f;
+            enemy.healthPoints = 30;   // 3 tiros no dano base, contra 5 do zumbi
+            enemy.powerPoints = 4;     // o perigo dele e a quantidade
+            break;
+
         case ZOMBIE:
         default:
             enemy.body.speed = 2.0f;
@@ -621,6 +687,12 @@ Enemy createEnemy(EnemyType type) {
         enemy.body.collider.size = { 20, 50 };
     else if (type == WOLF)
         enemy.body.collider.size = { 44, 30 };   // baixo e comprido
+    else if (type == SKELETON) {
+        // Menor que o zumbi, e levantado um pouco para acompanhar o desenho:
+        // o esqueleto ocupa uns 45px de altura na tela, contra os ~50 do zumbi.
+        enemy.body.collider.size = { 22, 44 };
+        enemy.body.collider.offset = { 0, 26 };
+    }
     else
         enemy.body.collider.size = { 34, 64 };
 
@@ -671,6 +743,23 @@ EnemyAttackProfile getAttackProfile(EnemyType type) {
                 .hitFrame = 0
             };
 
+        case SKELETON:
+            // Bate parado como o zumbi, so que com arma: alcanca um pouco mais
+            // longe, e o golpe sai no quadro 7, que e onde a lamina varre. Os
+            // quadros anteriores sao a armada - da para ver o golpe vindo e
+            // sair de perto a tempo.
+            return EnemyAttackProfile{
+                .triggerRange = 34.0f,
+                .hitRange = 34.0f,
+                .leaps = false,
+                .windUpTime = 0.0f,
+                .leapSpeed = 0.0f,
+                .leapTime = 0.0f,
+                .recoverTime = 0.20f,
+                .leapStartFrame = 0,
+                .hitFrame = 7
+            };
+
         default:
             return EnemyAttackProfile{
                 .triggerRange = 28.0f,
@@ -715,15 +804,16 @@ void damagePlayer(int rawDamage) {
 }
 
 // Gera os inimigos na volta do personagem.
-// A fatia de lobo sai da MESMA curva do respawn. Como ela devolve zero antes
-// da trava, e o contador de mortes acabou de ser zerado, a run sempre comeca
-// so com zumbi - sem precisar de nenhum caso especial aqui.
+// A composicao sai do MESMO sorteio do respawn (rollNormalEnemy), e por isso o
+// inicio da run nao precisa de nenhum caso especial: como o contador de mortes
+// acabou de ser zerado, a curva do lobo devolve zero e ele nao aparece, a do
+// esqueleto devolve a fatia inicial dele, e o resto sai zumbi.
 void createEnemies(vector<Enemy> &enemies, int enemiesAmount){
-    const float wolfChance = wolfSpawnChance(GAME.normalEnemiesKilled);
-    uniform_real_distribution<float> ranWolf(0.0f, 1.0f);
+    uniform_real_distribution<float> ranType(0.0f, 1.0f);
 
     for (int i = 0; i < enemiesAmount; i++)
-        enemies.push_back(createEnemy(ranWolf(gen) < wolfChance ? WOLF : ZOMBIE));
+        enemies.push_back(
+            createEnemy(rollNormalEnemy(GAME.normalEnemiesKilled, ranType(gen))));
 }
 
 void spawnEnemy(vector<Enemy>& enemies, EnemyType type) {
@@ -947,6 +1037,9 @@ EnemySprites& getEnemySprites(EnemyType type) {
     switch (type) {
         case WOLF:
             return wolfSprites;
+
+        case SKELETON:
+            return skeletonSprites;
 
         case MINOTAUR_1:
             return minotaur1Sprites;
@@ -1234,6 +1327,55 @@ int main() {
     wolfSprites.attackFrames = 10;
     wolfSprites.deadFrames = 1;
 
+    // ---- ESQUELETO ----
+    // LoadTexture direto pelo mesmo motivo do lobo: as planilhas ja vem com
+    // alfa, e os OSSOS sao quase brancos - passar por ImageColorReplace seria
+    // pedir para abrir buraco no esqueleto inteiro.
+    //
+    // O nome do arquivo carrega o tamanho do quadro, e e de proposito: cada
+    // animacao tem um quadro diferente, entao o numero fica a vista de quem
+    // for trocar o sprite depois.
+    skeletonSprites.idle =
+        LoadTexture("resources/sprites/enemy/skeleton/Skeleton_Idle_24x32.png");
+    skeletonSprites.walk =
+        LoadTexture("resources/sprites/enemy/skeleton/Skeleton_Walk_22x33.png");
+    skeletonSprites.attack =
+        LoadTexture("resources/sprites/enemy/skeleton/Skeleton_Attack_43x37.png");
+    skeletonSprites.dead =
+        LoadTexture("resources/sprites/enemy/skeleton/Skeleton_Dead_33x32.png");
+    skeletonSprites.hit =
+        LoadTexture("resources/sprites/enemy/skeleton/Skeleton_Hit_30x32.png");
+
+    skeletonSprites.idleFrames   = 11;
+    skeletonSprites.walkFrames   = 13;
+    skeletonSprites.attackFrames = 18;
+    skeletonSprites.deadFrames   = 15;
+    skeletonSprites.hitFrames    = 8;
+
+    // Ancoras medidas na propria planilha, nao no olho: em todas as cinco o
+    // conteudo encosta na ULTIMA linha do quadro (o pe fica na base), e o X e a
+    // coluna do corpo no primeiro quadro de cada uma, achada sobrepondo as
+    // mascaras de transparencia. O desvio do ataque (13,5 num quadro de 43) e o
+    // que faria o esqueleto pular de lado toda vez que atacasse.
+    skeletonSprites.idleGeometry   = { 24.0f, 32.0f, 10.5f, 32.0f };
+    skeletonSprites.walkGeometry   = { 22.0f, 33.0f, 10.5f, 33.0f };
+    skeletonSprites.attackGeometry = { 43.0f, 37.0f, 13.5f, 37.0f };
+    skeletonSprites.deadGeometry   = { 33.0f, 32.0f, 21.5f, 32.0f };
+    skeletonSprites.hitGeometry    = { 30.0f, 32.0f, 16.5f, 32.0f };
+
+    // A planilha e pequena (32px de altura util). Em 1,4x ele fica com uns 45px
+    // na tela, contra os ~50px do zumbi: da para bater o olho e ver que e o
+    // inimigo mais fraco, sem virar um pontinho.
+    skeletonSprites.drawScale    = 1.4f;
+    skeletonSprites.groundOffset = 48.0f;   // mesmo chao do zumbi
+
+    // Quadros curtos porque as planilhas dele sao longas: a caminhada de 13
+    // quadros fecha em 0,78s (passada natural para quem anda a 2,9) e o golpe
+    // de 18 sai em ~1,1s, com o impacto no quadro 7, perto de 0,4s depois de
+    // comecar. No 0,1s de todo mundo, a mesma caminhada levaria 1,3s e pareceria
+    // que o esqueleto esta deslizando no chao.
+    skeletonSprites.animDuration = 0.06f;
+
     minotaur1Sprites.walk =
         loadSprite("resources/sprites/enemy/Minotaur_1/Walk.png", WHITE);
     minotaur1Sprites.idle =
@@ -1272,6 +1414,14 @@ int main() {
     minotaur3Sprites.idleFrames = minotaur3Sprites.idle.width / 128;
     minotaur3Sprites.attackFrames = 4;
     minotaur3Sprites.deadFrames = 5;
+
+    // Chefe aparece no tamanho cheio da planilha. Era o ternario que vivia
+    // dentro do desenho ("96 para zumbi e lobo, 128 para o resto"); agora e um
+    // dado do sprite, e o desenho nao precisa mais conhecer tipo nenhum.
+    for (EnemySprites* boss : { &minotaur1Sprites, &minotaur2Sprites, &minotaur3Sprites }) {
+        boss->drawScale    = 1.0f;
+        boss->groundOffset = 64.0f;
+    }
 
     //
     //--------------------------------------------------------------------------------------
@@ -1627,10 +1777,12 @@ int main() {
         // walkFrame agora e de cada inimigo: cada planilha anda na sua propria
         // contagem, e eles deixam de andar todos em sincronia.
         int currentFrame = enemy.walkFrame % sprites.walkFrames;
+        SpriteFrame geometry = sprites.walkGeometry;
         Color tint = enemy.hitFlashTimer > 0.0f ? RED : WHITE;
 
         if (enemy.enemyState == EnemyState::DYING) {
             enemyTexture = sprites.dead;
+            geometry = sprites.deadGeometry;
             currentFrame = enemy.deathFrame;
 
             // Quem nao tem planilha de morte propria (o lobo, por enquanto)
@@ -1641,27 +1793,64 @@ int main() {
                         0.0f, 1.0f));
         } else if (enemy.enemyState == EnemyState::ATTACKING) {
             enemyTexture = sprites.attack;
+            geometry = sprites.attackGeometry;
             currentFrame = enemy.attackFrame;
+        } else if (sprites.hitFrames > 0 && enemy.hitAnimTimer > 0.0f) {
+            // Tomou dano ha pouco E tem planilha de dano: mostra o tranco.
+            // Vem DEPOIS do ataque de proposito: trocar a planilha no meio do
+            // golpe esconderia um ataque que ainda vai machucar o player.
+            //
+            // A duracao e fixa e nao sai do frameDuration geral - os 8 quadros
+            // do esqueleto a 0,1s levariam quase um segundo, e o tranco viraria
+            // uma parada no meio da caminhada.
+            enemyTexture = sprites.hit;
+            geometry = sprites.hitGeometry;
+
+            const float played =
+                1.0f - Clamp(enemy.hitAnimTimer / enemyHitAnimTime, 0.0f, 1.0f);
+
+            currentFrame = (int)(played * sprites.hitFrames);
+
+            if (currentFrame >= sprites.hitFrames)
+                currentFrame = sprites.hitFrames - 1;
         } else if (enemy.enemyState == EnemyState::IDLE || !enemy.movedThisFrame) {
             // Tambem cai aqui quem ESTA em ROAMING/SEARCHING mas nao saiu do
             // lugar neste frame (espremido contra uma arvore, por exemplo).
             // Sem isso ele corre parado.
             enemyTexture = sprites.idle;
+            geometry = sprites.idleGeometry;
             currentFrame = enemy.walkFrame % sprites.idleFrames;
         }
 
-        Rectangle enemySource = { currentFrame * 128.0f, 0.0f, 128.0f, 128.0f };
+        Rectangle enemySource = {
+            currentFrame * geometry.width, 0.0f,
+            geometry.width, geometry.height
+        };
 
-        if (enemy.facingLeft)
+        // ---------------- ANCORAGEM ----------------
+        // O ponto (anchorX, anchorY) da planilha cai SEMPRE no mesmo lugar do
+        // mundo: a coluna do corpo em cima da posicao do inimigo, e a base do
+        // quadro no chao em que ele pisa. E isto, e nao o tamanho do quadro,
+        // que segura o boneco no lugar quando a animacao troca para uma
+        // planilha de outro tamanho.
+        const float scale = sprites.drawScale;
+        const float groundY = enemy.body.position.y + sprites.groundOffset;
+
+        // Espelhado, a ancora espelha junto: o que estava a anchorX da borda
+        // esquerda passa a estar a essa distancia da DIREITA. Sem esta conta o
+        // esqueleto saltaria de lado toda vez que trocasse de direcao.
+        float anchorX = geometry.anchorX;
+
+        if (enemy.facingLeft) {
             enemySource.width = -enemySource.width;
+            anchorX = geometry.width - geometry.anchorX;
+        }
 
-        const float spriteSize =
-            (enemy.type == ZOMBIE || enemy.type == WOLF) ? 96.0f : 128.0f;
         Rectangle enemyDestination = {
-            enemy.body.position.x - spriteSize / 2.0f,
-            enemy.body.position.y - spriteSize / 2.0f,
-            spriteSize,
-            spriteSize
+            enemy.body.position.x - anchorX * scale,
+            groundY - geometry.anchorY * scale,
+            geometry.width * scale,
+            geometry.height * scale
         };
 
         DrawTexturePro(enemyTexture, enemySource, enemyDestination,
@@ -1784,6 +1973,8 @@ int main() {
         player.lifeSteal        = playerDefaults.lifeSteal;
         player.magnetScale      = playerDefaults.magnetScale;
         player.damageScale      = playerDefaults.damageScale;
+        player.healthRegen      = playerDefaults.healthRegen;
+        player.regenCarry       = playerDefaults.regenCarry;
 
         // Depois do reset acima, senao a vida cheia seria a da run passada.
         player.healthPoints = player.maxHealthPoints;
@@ -2129,6 +2320,35 @@ int main() {
         if (GAME.gameState == PLAYING)
             GAME.run.elapsed += GetFrameTime();
 
+        // ---------------- REGENERACAO PASSIVA ----------------
+        // So em PLAYING, pelo mesmo motivo do relogio: ficar na pausa ou na
+        // tela de melhoria nao pode ser uma forma de se curar de graca.
+        //
+        // healthPoints e inteiro, entao a cura do frame (0,5/s da ~0,008 por
+        // frame) e guardada em regenCarry e so entra na vida quando fecha um
+        // ponto inteiro - somar direto truncaria para zero todo frame.
+        //
+        // O teste de vida > 0 e o que impede a regeneracao de ressuscitar quem
+        // acabou de morrer: entre zerar a vida e o estado virar PLAYER_DYING
+        // ainda passa um frame em PLAYING.
+        if (GAME.gameState == PLAYING &&
+            player.healthRegen > 0.0f &&
+            player.healthPoints > 0 &&
+            player.healthPoints < player.maxHealthPoints) {
+
+            player.regenCarry += player.healthRegen * getWorldDeltaTime();
+
+            const int healed = (int)player.regenCarry;
+
+            if (healed > 0) {
+                player.regenCarry -= (float)healed;
+                player.healthPoints += healed;
+
+                if (player.healthPoints > player.maxHealthPoints)
+                    player.healthPoints = player.maxHealthPoints;
+            }
+        }
+
         if (GAME.gameState == PLAYING) {
             player.frameTimer += GetFrameTime();
 
@@ -2257,6 +2477,7 @@ int main() {
                         if (CheckCollisionRecs(dashBox, enemyBox)) {
                             enemy.healthPoints -= player.dashDamage;
                             enemy.hitFlashTimer = 0.12f;
+                            enemy.hitAnimTimer = enemyHitAnimTime;
                             enemy.hitByCurrentDash = true;
                         }
                     }
@@ -2433,7 +2654,7 @@ int main() {
                 // da planilha dele. Substitui o contador global, que com
                 // planilhas de 8, 10 e 12 frames nunca batia para todos.
                 enemy.walkFrameTimer += getWorldDeltaTime();
-                if (enemy.walkFrameTimer >= frameDuration) {
+                if (enemy.walkFrameTimer >= enemySprites.animDuration) {
                     enemy.walkFrameTimer = 0.0f;
                     enemy.walkFrame++;
 
@@ -2448,7 +2669,7 @@ int main() {
                         if (enemy.deathFrame < enemySprites.deadFrames - 1) {
                             enemy.deathFrameTimer += getWorldDeltaTime();
 
-                            if (enemy.deathFrameTimer >= frameDuration) {
+                            if (enemy.deathFrameTimer >= enemySprites.animDuration) {
                                 enemy.deathFrameTimer = 0.0f;
                                 enemy.deathFrame++;
                             }
@@ -2472,7 +2693,7 @@ int main() {
 
                         enemy.attackFrameTimer += attackDeltaTime;
 
-                        if (enemy.attackFrameTimer >= frameDuration) {
+                        if (enemy.attackFrameTimer >= enemySprites.animDuration) {
                             enemy.attackFrameTimer = 0.0f;
 
                             if (enemy.attackFrame < lastFrame || !profile.leaps)
@@ -2800,6 +3021,7 @@ int main() {
                             if (directionDot >= attackCos) {
                                 enemy.healthPoints -= axeAttackDamage;
                                 enemy.hitFlashTimer = 0.12f;
+                                enemy.hitAnimTimer = enemyHitAnimTime;
                             }
                         }
                     }
@@ -2833,6 +3055,7 @@ int main() {
                         bullet.markHit(enemy.id);
                         bullet.life--;
                         enemy.healthPoints -= bullet.damage;
+                        enemy.hitAnimTimer = enemyHitAnimTime;
 
                         // A faisca nasce no CENTRO DA SOBREPOSICAO das duas
                         // hitboxes, e nao no centro da bala: assim aparece
@@ -2916,6 +3139,9 @@ int main() {
                 enemy.hitFlashTimer =
                     fmaxf(0.0f, enemy.hitFlashTimer - getWorldDeltaTime());
 
+                enemy.hitAnimTimer =
+                    fmaxf(0.0f, enemy.hitAnimTimer - getWorldDeltaTime());
+
                 if (enemy.healthPoints <= 0 && enemy.enemyState != EnemyState::DYING) {
                     enemy.enemyState = EnemyState::DYING;
                     enemy.deathFrame = 0;
@@ -2994,14 +3220,14 @@ int main() {
                     spawnEnemy(GAME.enemies, bossType);
                     GAME.bossesSpawned++;
                 } else {
-                    // A fatia de lobo cresce com as mortes: zero no comeco da
-                    // run, e cada vez maior conforme ela se estende.
-                    const float wolfChance = wolfSpawnChance(GAME.normalEnemiesKilled);
-                    uniform_real_distribution<float> ranWolf(0.0f, 1.0f);
+                    // As fatias crescem com as mortes: o lobo entra so depois
+                    // da trava, o esqueleto ja vem desde o primeiro spawn e vai
+                    // ficando mais comum, e o que sobra continua saindo zumbi.
+                    uniform_real_distribution<float> ranType(0.0f, 1.0f);
 
                     for (int spawn = 0; spawn < 3; spawn++) {
                         spawnEnemy(GAME.enemies,
-                            ranWolf(gen) < wolfChance ? WOLF : ZOMBIE);
+                            rollNormalEnemy(GAME.normalEnemiesKilled, ranType(gen)));
                     }
                 }
             }
@@ -4223,6 +4449,11 @@ int main() {
     UnloadTexture(zombieSprites.idle);
     UnloadTexture(zombieSprites.attack);
     UnloadTexture(zombieSprites.dead);
+    UnloadTexture(skeletonSprites.walk);
+    UnloadTexture(skeletonSprites.idle);
+    UnloadTexture(skeletonSprites.attack);
+    UnloadTexture(skeletonSprites.dead);
+    UnloadTexture(skeletonSprites.hit);
     UnloadTexture(minotaur1Sprites.walk);
     UnloadTexture(minotaur1Sprites.idle);
     UnloadTexture(minotaur1Sprites.attack);

@@ -21,7 +21,10 @@
 
 // Tipos de inimigo. Mora aqui porque a tabela de xp e indexada por eles, e
 // tanto o main quanto esta progressao precisam do enum.
-enum EnemyType { ZOMBIE, WOLF, MINOTAUR_1, MINOTAUR_2, MINOTAUR_3 };
+// CUIDADO: MINOTAUR_1..3 precisam ficar nesta ordem e grudados, porque o
+// gatilho de chefe calcula o tipo com (EnemyType)(MINOTAUR_1 + bossesSpawned).
+// Tipo normal novo entra ANTES deles.
+enum EnemyType { ZOMBIE, WOLF, SKELETON, MINOTAUR_1, MINOTAUR_2, MINOTAUR_3 };
 
 // Como o xp cai do inimigo. O player escolhe nas configuracoes: muitos orbes
 // de 1 xp ficam melhor de ver, mas pesam quando a tela enche.
@@ -34,7 +37,7 @@ enum UpgradeId {
     UP_DAMAGE, UP_MAX_HEALTH, UP_DEFENSE, UP_SPEED,
     UP_FIRE_RATE, UP_DASH_COOLDOWN, UP_MAGNET, UP_HEAL,
     UP_MULTISHOT, UP_PIERCE, UP_DASH_DAMAGE, UP_LIFESTEAL,
-    UP_SMG,
+    UP_SMG, UP_REGEN,
     UPGRADE_COUNT
 };
 
@@ -88,6 +91,13 @@ struct PlayerRunStats {
     int dashDamage = 0;          // dano ao atravessar um inimigo dashando (0 = desligado)
     int lifeSteal = 0;           // vida recuperada por inimigo morto
     float magnetScale = 1.0f;    // multiplicador do raio do ima de coleta
+
+    // Regeneracao passiva, em vida por SEGUNDO. Como healthPoints e inteiro, a
+    // cura nao pode ser somada direto todo frame (0,008 de vida por frame
+    // truncaria para zero e nunca curaria nada): o que sobra fica guardado em
+    // regenCarry ate fechar 1 de vida.
+    float healthRegen = 0.0f;
+    float regenCarry  = 0.0f;
 
     // Multiplicador do dano de CADA projetil, aplicado na hora do disparo.
     // Fica separado do attackPower de proposito: assim as melhorias de dano
@@ -164,6 +174,20 @@ inline constexpr int   wolfRampKills       = 250;
 inline constexpr float wolfChanceAtUnlock  = 0.10f;
 inline constexpr float wolfChanceMax       = 0.45f;
 
+// O esqueleto e o oposto do lobo: fraco, entao ja aparece desde o primeiro
+// minuto. O que cresce e a QUANTIDADE - a fatia dele sobe de forma continua
+// ate o teto em skeletonRampKills, e o que sobra continua saindo zumbi.
+// O teto somado ao do lobo tem que deixar sobra: 0,45 + 0,40 ainda guarda 15%
+// de zumbi no fim da run.
+inline constexpr int   skeletonRampKills    = 250;
+inline constexpr float skeletonChanceStart  = 0.20f;
+inline constexpr float skeletonChanceMax    = 0.40f;
+
+// Cura por segundo que cada carta de REGENERACAO acrescenta. Com o teto de 4
+// cartas da 2 de vida por segundo - forte, mas ainda longe do vampirismo no
+// talo, que com a tela cheia de inimigo cura muito mais que isso.
+inline constexpr float healthRegenPerStack = 0.5f;
+
 // Vida e dano dos inimigos normais crescem com a run. Os DOIS medidores
 // contam e vale o que estiver mais adiantado: so por mortes, dava para segurar
 // a dificuldade fugindo sem matar; so por tempo, castigava quem joga rapido.
@@ -190,6 +214,15 @@ float enemyStatScale(int enemiesKilled, float runSeconds);
 // antes da trava, entao o inicio da run sai so com zumbi sem nenhum caso
 // especial: a mesma funcao serve para o spawn inicial e para o respawn.
 float wolfSpawnChance(int enemiesKilled);
+
+// Fatia dos inimigos novos que nasce esqueleto. Comeca ja em
+// skeletonChanceStart (ele existe desde o primeiro spawn) e cresce ate o teto.
+float skeletonSpawnChance(int enemiesKilled);
+
+// Sorteia o tipo de UM inimigo normal, dado um numero ja sorteado em [0,1).
+// Concentrar o sorteio aqui e o que mantem o spawn inicial e o respawn com a
+// mesma composicao: os dois chamam esta funcao, e nao cada um a sua regra.
+EnemyType rollNormalEnemy(int enemiesKilled, float roll);
 
 // Quanto xp este tipo de inimigo larga (faixa sorteavel).
 XpReward getEnemyXpReward(EnemyType type);
