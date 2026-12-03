@@ -1301,7 +1301,7 @@ int main() {
     // Duas colunas: tecla a esquerda, o que ela faz a direita.
     const char* controlKeys[] = {
         "WASD", "Mouse", "Clique esquerdo", "Clique direito", "ESPACO",
-        "M", "ESC", "F1", "F2", "CTRL+F12"
+        "M", "ESC"
     };
     const char* controlActions[] = {
         "Mover o personagem",
@@ -1310,12 +1310,9 @@ int main() {
         "Machado (depois de pegar)",
         "Dash (atravessa ataques sem dano)",
         "Mapa",
-        "Pausar",
-        "Modo debug (mostra as hitboxes)",
-        "Trocar de skin",
-        "Apagar o save (so no menu)"
+        "Pausar"
     };
-    const int controlCount = 10;
+    const int controlCount = 7;
 
     // Quebradas na mao: o DrawText da raylib nao quebra linha sozinho, e a
     // fonte padrao e larga. Mantenha cada linha abaixo de ~50 caracteres.
