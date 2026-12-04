@@ -232,6 +232,54 @@ inline constexpr float healthRegenPerStack = 0.5f;
 // e ainda bem abaixo dos 3000 de antes.
 inline constexpr float projectileRangeGrowth = 1.25f;
 
+// ---- ONDE O INIMIGO NASCE E ATE ONDE ELE EXISTE ----
+// Antes o inimigo nascia em qualquer canto de um mapa de 5024px: a maioria
+// passava a run inteira longe, vagando onde ninguem via, e o que chegava perto
+// chegava por acaso. Agora ele nasce num ANEL em volta do player e some se
+// ficar para tras - o que existe, existe perto, e a pressao e constante.
+//
+// O minimo do anel e o numero mais importante daqui: a tela tem 1280x720 com o
+// player no centro, entao do centro ate o canto vai raiz(640^2 + 360^2) = 734.
+// Qualquer raio acima disso cai FORA da tela em qualquer direcao, e por isso
+// inimigo nenhum aparece do nada na frente do player.
+inline constexpr float enemySpawnRingMin = 780.0f;   // 46px de folga alem do canto da tela
+inline constexpr float enemySpawnRingMax = 1000.0f;
+
+// Dentro deste raio o inimigo persegue; fora dele, vaga. Tem que ser MAIOR que
+// o anel de spawn, senao o que nasce fica vagando em vez de vir para cima.
+inline constexpr float enemyChaseRadius = 1150.0f;
+
+// Alem disto o inimigo e removido. Tem que ser maior que o raio de perseguicao
+// (inclusive depois do multiplicador da dificuldade), senao ele sumiria ainda
+// perseguindo. Chefe nunca e removido.
+inline constexpr float enemyDespawnRadius = 1600.0f;
+
+// Teto de inimigos vivos ao mesmo tempo. A separacao entre eles compara cada um
+// com todos os outros, que e custo ao quadrado: com 150 sao 22 mil comparacoes
+// por frame, e o dobro disso ja apareceria no fps.
+inline constexpr int enemyPopulationCap = 150;
+
+// Quantos nascem quando a run comeca. Baixo de proposito: com o spawn em anel
+// eles nascem TODOS em volta do player, e os 50 de antes (que se espalhavam
+// pelo mapa inteiro) viravam uma parede convergindo no segundo zero.
+inline constexpr int enemyInitialCount = 18;
+
+// ---- LEVAS POR TEMPO ----
+// A pressao cresce com a run: as levas vem mais seguidas e maiores.
+inline constexpr float enemySpawnIntervalStart = 2.4f;
+inline constexpr float enemySpawnIntervalMin   = 0.7f;
+inline constexpr int   enemySpawnBatchStart    = 1;
+inline constexpr int   enemySpawnBatchMax      = 4;
+
+// Quantos nascem a cada inimigo morto. Era 3, o que sozinho ja dobrava a
+// populacao a cada leva de mortes; com as levas por tempo fazendo a escalada,
+// 1 por morte so repoe o que saiu.
+inline constexpr int enemiesPerKill = 1;
+
+// Quanto a animacao de ATAQUE e acelerada em relacao as outras do mesmo
+// inimigo. Abaixo de 1 o golpe sai antes, e acertar o player fica mais facil.
+inline constexpr float enemyAttackSpeedUp = 0.55f;
+
 // Vida e dano dos inimigos normais crescem com a run. Os DOIS medidores
 // contam e vale o que estiver mais adiantado: so por mortes, dava para segurar
 // a dificuldade fugindo sem matar; so por tempo, castigava quem joga rapido.
@@ -253,6 +301,17 @@ extern const Upgrade UPGRADES[UPGRADE_COUNT];
 // conforme a run avanca. Chefe nao passa por aqui: ele ja nasce grande e em
 // marcos fixos. Devolve 1.0 no comeco da run e nunca passa de enemyScaleMax.
 float enemyStatScale(int enemiesKilled, float runSeconds);
+
+// O quanto a run ja avancou, de 0 a 1. Os DOIS medidores contam e vale o mais
+// adiantado: so por mortes, dava para segurar a dificuldade fugindo sem matar;
+// so por tempo, castigava quem joga rapido. E a mesma conta que move a vida
+// dos inimigos e o ritmo das levas, de proposito - as duas coisas sobem juntas.
+float runProgressFraction(int enemiesKilled, float runSeconds);
+
+// Quanto tempo entre uma leva de inimigos e a proxima, e quantos vem em cada
+// uma. Comecam espacadas e pequenas e terminam seguidas e grandes.
+float enemySpawnInterval(int enemiesKilled, float runSeconds);
+int   enemySpawnBatch(int enemiesKilled, float runSeconds);
 
 // Fatia dos inimigos novos que nasce lobo, conforme a run avanca. Devolve 0
 // antes da trava, entao o inicio da run sai so com zumbi sem nenhum caso

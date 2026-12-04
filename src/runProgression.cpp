@@ -94,7 +94,7 @@ XpReward getEnemyXpReward(EnemyType type) {
 // ---------------------------------------------------------------------------
 //  PROGRESSAO DE DIFICULDADE
 // ---------------------------------------------------------------------------
-float enemyStatScale(int enemiesKilled, float runSeconds) {
+float runProgressFraction(int enemiesKilled, float runSeconds) {
     const float byKills = enemyScaleKillsToMax > 0
         ? (float)enemiesKilled / (float)enemyScaleKillsToMax
         : 1.0f;
@@ -103,9 +103,35 @@ float enemyStatScale(int enemiesKilled, float runSeconds) {
         : 1.0f;
 
     // Vale o medidor mais adiantado dos dois.
-    const float progress = Clamp(fmaxf(byKills, byTime), 0.0f, 1.0f);
+    return Clamp(fmaxf(byKills, byTime), 0.0f, 1.0f);
+}
+
+float enemyStatScale(int enemiesKilled, float runSeconds) {
+    const float progress = runProgressFraction(enemiesKilled, runSeconds);
 
     return 1.0f + (enemyScaleMax - 1.0f) * progress;
+}
+
+float enemySpawnInterval(int enemiesKilled, float runSeconds) {
+    const float progress = runProgressFraction(enemiesKilled, runSeconds);
+
+    return enemySpawnIntervalStart +
+           (enemySpawnIntervalMin - enemySpawnIntervalStart) * progress;
+}
+
+int enemySpawnBatch(int enemiesKilled, float runSeconds) {
+    const float progress = runProgressFraction(enemiesKilled, runSeconds);
+
+    const float batch = (float)enemySpawnBatchStart +
+        (float)(enemySpawnBatchMax - enemySpawnBatchStart) * progress;
+
+    // Arredonda para baixo e garante pelo menos um: uma leva vazia seria um
+    // timer girando sem efeito nenhum.
+    int rounded = (int)batch;
+    if (rounded < 1)
+        rounded = 1;
+
+    return rounded;
 }
 
 float wolfSpawnChance(int enemiesKilled) {

@@ -302,6 +302,10 @@ struct GameStructure {
     int normalEnemiesKilled = 0;
     int bossesSpawned = 0;
 
+    // Relogio das levas por tempo: conta para baixo e, ao chegar a zero, solta
+    // uma leva e volta a contar pelo intervalo atual (que encurta com a run).
+    float spawnTimer = 0.0f;
+
     // Dificuldade da run atual. Escolhida na tela que abre ao clicar JOGAR e
     // guardada no settings.txt, para vir ja marcada na proxima vez. Reiniciar
     // pela pausa nao pergunta de novo: repete a mesma.
@@ -555,6 +559,15 @@ EnemySprites skeletonSprites;
 // Quanto tempo o inimigo mostra a planilha de dano depois de levar um tiro.
 // Curto de proposito: e um tranco, nao uma pausa.
 const float enemyHitAnimTime = 0.26f;
+
+// Para quem NAO tem planilha de dano (zumbi, lobo, minotauro) a reacao e
+// desenhada por codigo: pisca vermelho e volta ao normal em fade, do mesmo
+// jeito que o player. Mais curto que a planilha porque e so um pisca.
+const float enemyHitFlashTime = 0.18f;
+
+// Quanto dura cada quadro do risco da bala. Curto: sao 6 quadros e a bala vive
+// menos de um segundo, entao o risco tem que tremer rapido para dar o efeito.
+const float projectileFrameDuration = 0.04f;
 EnemySprites minotaur1Sprites;
 EnemySprites minotaur2Sprites;
 EnemySprites minotaur3Sprites;
@@ -572,6 +585,12 @@ struct EffectsSprites {
 
     Texture2D levelUp;
     int levelUpFrames = 8;    // level_up_burst.png: 256x32 = 8 frames de 32x32
+
+    // projectile_tracer.png: 192x32 = 6 frames de 32x32. O risco fica deitado
+    // dentro do quadro apontando para a DIREITA, entao desenhar e so girar o
+    // quadro pelo angulo da direcao da bala.
+    Texture2D projectile;
+    int projectileFrames = 6;
 };
 EffectsSprites effectsSprites;
 
@@ -758,6 +777,12 @@ Enemy createEnemy(EnemyType type) {
     uniform_int_distribution<int> ranHeight(0, GAME.MAP_H * GAME.TILE - 40);
     uniform_int_distribution<int> ranWidth(0, GAME.MAP_W * GAME.TILE - 40);
 
+    // Sorteio do anel: um angulo qualquer e uma distancia entre o minimo e o
+    // maximo. O minimo e maior que a metade da diagonal da tela, entao o ponto
+    // cai sempre fora do que o player enxerga.
+    uniform_real_distribution<float> ranAngle(0.0f, 2.0f * PI);
+    uniform_real_distribution<float> ranRadius(enemySpawnRingMin, enemySpawnRingMax);
+
     // o collider vem antes da posicao porque o teste de parede usa ele
     enemy.body.collider.offset = { 0, 25 };
 
@@ -774,19 +799,43 @@ Enemy createEnemy(EnemyType type) {
     else
         enemy.body.collider.size = { 34, 64 };
 
-    // Procura um lugar longe do player e fora de arvore/pedra/lago.
+    // Procura um lugar no anel, dentro do mundo e fora de arvore/pedra/lago.
     // O limite de tentativas evita laco infinito se o mapa estiver cheio.
-    const int maxSpawnAttempts = 50;
+    const int maxSpawnAttempts = 60;
+    bool placed = false;
 
-    for (int attempt = 0; attempt < maxSpawnAttempts; attempt++) {
+    for (int attempt = 0; attempt < maxSpawnAttempts && !placed; attempt++) {
+        const float angle = ranAngle(gen);
+        const float radius = ranRadius(gen);
+
         enemy.body.position = {
-            (float)ranWidth(gen),
-            (float)ranHeight(gen)
+            player.body.position.x + cosf(angle) * radius,
+            player.body.position.y + sinf(angle) * radius
         };
 
-        if (Vector2Distance(enemy.body.position, player.body.position) >= 150 &&
-            !hitsWall(enemy.body.position, enemy.body.collider))
-            break;
+        // hitsWall ja barra quem cai fora da borda do mundo, entao um ponto do
+        // anel que caia no mar fora do mapa e descartado junto com os que caem
+        // em cima de prop. Perto da borda isso derruba varias tentativas, e e
+        // por isso que sao 60 e nao 10.
+        if (!hitsWall(enemy.body.position, enemy.body.collider))
+            placed = true;
+    }
+
+    // Plano B: o player encurralado num canto pode nao ter anel livre nenhum.
+    // Melhor nascer longe, em qualquer lugar valido do mapa, do que nascer
+    // dentro de uma pedra ou em cima do player.
+    if (!placed) {
+        for (int attempt = 0; attempt < maxSpawnAttempts; attempt++) {
+            enemy.body.position = {
+                (float)ranWidth(gen),
+                (float)ranHeight(gen)
+            };
+
+            if (Vector2Distance(enemy.body.position, player.body.position) >=
+                    enemySpawnRingMin &&
+                !hitsWall(enemy.body.position, enemy.body.collider))
+                break;
+        }
     }
 
     return enemy;
@@ -881,21 +930,49 @@ void damagePlayer(int rawDamage) {
     player.hitFlashTimer = player.hitInvulnerability;
 }
 
+void spawnEnemy(vector<Enemy>& enemies, EnemyType type) {
+    enemies.push_back(createEnemy(type));
+}
+
+// Quantos inimigos NORMAIS estao vivos. O teto de populacao conta so eles: o
+// chefe e sempre um so e nao pode ser barrado por causa da horda.
+int countLivingEnemies(const vector<Enemy>& enemies) {
+    int alive = 0;
+
+    for (const Enemy& enemy : enemies)
+        if (enemy.enemyState != EnemyState::DYING)
+            alive++;
+
+    return alive;
+}
+
+// Solta `amount` inimigos no anel, respeitando o teto de populacao. Devolve
+// quantos realmente nasceram.
+int spawnNormalEnemies(vector<Enemy>& enemies, int amount) {
+    // Conta uma vez so e vai somando: recontar a cada nascimento seria varrer
+    // o vetor inteiro de novo para cada inimigo da leva.
+    int alive = countLivingEnemies(enemies);
+    int spawned = 0;
+
+    uniform_real_distribution<float> ranType(0.0f, 1.0f);
+
+    for (int i = 0; i < amount && alive < enemyPopulationCap; i++) {
+        enemies.push_back(
+            createEnemy(rollNormalEnemy(GAME.normalEnemiesKilled, ranType(gen))));
+        alive++;
+        spawned++;
+    }
+
+    return spawned;
+}
+
 // Gera os inimigos na volta do personagem.
 // A composicao sai do MESMO sorteio do respawn (rollNormalEnemy), e por isso o
 // inicio da run nao precisa de nenhum caso especial: como o contador de mortes
 // acabou de ser zerado, a curva do lobo devolve zero e ele nao aparece, a do
 // esqueleto devolve a fatia inicial dele, e o resto sai zumbi.
 void createEnemies(vector<Enemy> &enemies, int enemiesAmount){
-    uniform_real_distribution<float> ranType(0.0f, 1.0f);
-
-    for (int i = 0; i < enemiesAmount; i++)
-        enemies.push_back(
-            createEnemy(rollNormalEnemy(GAME.normalEnemiesKilled, ranType(gen))));
-}
-
-void spawnEnemy(vector<Enemy>& enemies, EnemyType type) {
-    enemies.push_back(createEnemy(type));
+    spawnNormalEnemies(enemies, enemiesAmount);
 }
 
 // Move os inimigos em direção ao player de acordo com sua posição (x, y)
@@ -1412,7 +1489,7 @@ int main() {
     tempbullet.body.collider.offset = { 0, 0 };
     tempbullet.body.collider.size = { 10, 8 };
 
-    const int enemiesAmount = 50;
+    const int enemiesAmount = enemyInitialCount;
     GAME.enemies.resize(enemiesAmount);
 
     // Initialization
@@ -1636,6 +1713,8 @@ int main() {
     SetTextureFilter(effectsSprites.hitSpark, TEXTURE_FILTER_POINT);   // 16px esticado: sem borrar
     effectsSprites.dashTrail = LoadTexture("resources/sprites/effects/player_dash.png");
     effectsSprites.levelUp = LoadTexture("resources/sprites/effects/level_up_burst.png");
+    effectsSprites.projectile =
+        LoadTexture("resources/sprites/effects/projectile_tracer.png");
 
     // Entrega as texturas ao worldGeneration. Precisa vir antes de gerar o
     // mundo: o tamanho de cada prop sai da proporcao do sprite.
@@ -1993,7 +2072,24 @@ int main() {
         // contagem, e eles deixam de andar todos em sincronia.
         int currentFrame = enemy.walkFrame % sprites.walkFrames;
         SpriteFrame geometry = sprites.walkGeometry;
-        Color tint = enemy.hitFlashTimer > 0.0f ? RED : WHITE;
+
+        // ---- REACAO AO DANO, PARA QUEM NAO TEM PLANILHA DE DANO ----
+        // O esqueleto tem uma planilha propria e ela e usada mais abaixo. O
+        // resto ganha a reacao por codigo: o sprite vai a vermelho na hora do
+        // golpe e volta ao normal em fade.
+        //
+        // O fade sai da propria contagem do timer: cheio = vermelho, zerado =
+        // normal. Verde e azul caem juntos e o vermelho fica, que e o que
+        // escurece a figura puxando para o vermelho em vez de so clarear.
+        Color tint = WHITE;
+
+        if (sprites.hitFrames <= 0 && enemy.hitFlashTimer > 0.0f) {
+            const float flash =
+                Clamp(enemy.hitFlashTimer / enemyHitFlashTime, 0.0f, 1.0f);
+
+            tint.g = (unsigned char)(255.0f * (1.0f - flash));
+            tint.b = (unsigned char)(255.0f * (1.0f - flash));
+        }
 
         if (enemy.enemyState == EnemyState::DYING) {
             enemyTexture = sprites.dead;
@@ -2165,6 +2261,10 @@ int main() {
         GAME.runGold = 0;
         GAME.normalEnemiesKilled = 0;
         GAME.bossesSpawned = 0;
+
+        // Primeira leva so depois do intervalo cheio: a run comeca com os
+        // inimigos iniciais e da um respiro antes da horda engrossar.
+        GAME.spawnTimer = enemySpawnInterval(0, 0.0f);
 
         // ---------------- RESET DA PROGRESSAO DA RUN ----------------
         // Toda run comeca no nivel 1, sem xp e sem nenhuma melhoria de nivel.
@@ -2564,6 +2664,26 @@ int main() {
         if (GAME.gameState == PLAYING)
             GAME.run.elapsed += GetFrameTime();
 
+        // ---------------- LEVAS POR TEMPO ----------------
+        // De onde vem a escalada da run: as levas chegam cada vez mais seguidas
+        // e com mais inimigos. So em PLAYING, pelo mesmo motivo do relogio -
+        // pausado, a horda nao pode engrossar sozinha.
+        if (GAME.gameState == PLAYING) {
+            GAME.spawnTimer -= getWorldDeltaTime();
+
+            if (GAME.spawnTimer <= 0.0f) {
+                spawnNormalEnemies(GAME.enemies,
+                    enemySpawnBatch(GAME.normalEnemiesKilled, GAME.run.elapsed));
+
+                // Conta o intervalo novo a partir de ZERO, e nao somando no
+                // que sobrou: com o intervalo encurtando, um saldo negativo
+                // grande (depois de uma pausa longa) soltaria varias levas
+                // seguidas no mesmo instante.
+                GAME.spawnTimer =
+                    enemySpawnInterval(GAME.normalEnemiesKilled, GAME.run.elapsed);
+            }
+        }
+
         // ---------------- REGENERACAO PASSIVA ----------------
         // So em PLAYING, pelo mesmo motivo do relogio: ficar na pausa ou na
         // tela de melhoria nao pode ser uma forma de se curar de graca.
@@ -2720,7 +2840,7 @@ int main() {
 
                         if (CheckCollisionRecs(dashBox, enemyBox)) {
                             enemy.healthPoints -= player.dashDamage;
-                            enemy.hitFlashTimer = 0.12f;
+                            enemy.hitFlashTimer = enemyHitFlashTime;
                             enemy.hitAnimTimer = enemyHitAnimTime;
                             enemy.hitByCurrentDash = true;
                         }
@@ -2891,22 +3011,21 @@ int main() {
             visibleWorldBottomRight.y - visibleWorldTopLeft.y
         };
 
-        // Alcance de perseguicao: a area em que o inimigo deixa de vagar e vem
-        // atras do player. E a tela, esticada pela dificuldade em volta do
-        // MESMO centro - no dificil os que estao logo fora do campo de visao ja
-        // vem junto, em vez de so serem notados quando aparecem.
+        // Alcance de perseguicao: a distancia dentro da qual o inimigo deixa de
+        // vagar e vem atras do player. E um RAIO, e nao mais o retangulo da
+        // tela, porque o inimigo passou a nascer num anel logo fora dela - com
+        // o retangulo, tudo que nascesse ficaria vagando ali fora em vez de vir
+        // para cima, que e justamente o contrario do que o anel serve.
         //
-        // Separado do visibleWorld porque aquele tambem corta o que nao
-        // precisa ser desenhado: esticar o mesmo retangulo faria o jogo
-        // desenhar props fora da tela de graca.
-        const float chaseScale = DIFFICULTIES[GAME.difficulty].chaseRangeScale;
+        // O teto no despawn fecha o unico jeito de isso dar errado: perseguir
+        // de uma distancia em que ele ja seria removido.
+        float chaseRadius =
+            enemyChaseRadius * DIFFICULTIES[GAME.difficulty].chaseRangeScale;
 
-        Rectangle chaseArea = {
-            visibleWorld.x - visibleWorld.width  * (chaseScale - 1.0f) / 2.0f,
-            visibleWorld.y - visibleWorld.height * (chaseScale - 1.0f) / 2.0f,
-            visibleWorld.width  * chaseScale,
-            visibleWorld.height * chaseScale
-        };
+        if (chaseRadius > enemyDespawnRadius - 100.0f)
+            chaseRadius = enemyDespawnRadius - 100.0f;
+
+        const float chaseRadiusSqr = chaseRadius * chaseRadius;
 
         if (GAME.gameState == PLAYING || GAME.gameState == PLAYER_DYING) {
             // Zera a cota de buscas de caminho deste frame. E ela que impede
@@ -2972,7 +3091,12 @@ int main() {
 
                         enemy.attackFrameTimer += attackDeltaTime;
 
-                        if (enemy.attackFrameTimer >= enemyFrameDuration) {
+                        // A animacao de ATAQUE corre mais rapido que as outras
+                        // do mesmo inimigo: o golpe sai antes e acertar o
+                        // player fica mais facil, sem que ele ande acelerado
+                        // como se estivesse patinando.
+                        if (enemy.attackFrameTimer >=
+                            enemyFrameDuration * enemyAttackSpeedUp) {
                             enemy.attackFrameTimer = 0.0f;
 
                             if (enemy.attackFrame < lastFrame || !profile.leaps)
@@ -3128,7 +3252,8 @@ int main() {
                                 ? Vector2Normalize(toPlayer)
                                 : Vector2{ 1.0f, 0.0f };
                             enemy.attackSpeed = enemy.body.speed * 60.0f;   // px/s da corrida
-                        } else if (CheckCollisionPointRec(enemy.body.position, chaseArea)) {
+                        } else if (Vector2DistanceSqr(enemy.body.position,
+                                       player.body.position) <= chaseRadiusSqr) {
                             enemy.enemyState = EnemyState::SEARCHING;
                         } else {
                             enemy.enemyState = EnemyState::ROAMING;
@@ -3300,7 +3425,7 @@ int main() {
 
                             if (directionDot >= attackCos) {
                                 enemy.healthPoints -= axeAttackDamage;
-                                enemy.hitFlashTimer = 0.12f;
+                                enemy.hitFlashTimer = enemyHitFlashTime;
                                 enemy.hitAnimTimer = enemyHitAnimTime;
                             }
                         }
@@ -3336,6 +3461,7 @@ int main() {
                         bullet.life--;
                         enemy.healthPoints -= bullet.damage;
                         enemy.hitAnimTimer = enemyHitAnimTime;
+                        enemy.hitFlashTimer = enemyHitFlashTime;
 
                         // A faisca nasce no CENTRO DA SOBREPOSICAO das duas
                         // hitboxes, e nao no centro da bala: assim aparece
@@ -3509,6 +3635,25 @@ int main() {
                 if (enemy.enemyState == EnemyState::DYING &&
                     enemy.deathHoldTimer >= getEnemyDeathHoldTime(enemy.type)) {
                     GAME.enemies.erase(GAME.enemies.begin() + i);
+                    continue;
+                }
+
+                // ---- DESPAWN POR DISTANCIA ----
+                // Quem ficou muito para tras sai do vetor. Nao conta como
+                // morte, nao larga ouro nem xp: ele simplesmente deixou de
+                // existir, e some longe o bastante para ninguem ver.
+                //
+                // Chefe fica de fora: ele aparece em marco fixo e some do
+                // gatilho se o player o deixasse para tras correndo.
+                const bool despawnableBoss =
+                    enemy.type == MINOTAUR_1 ||
+                    enemy.type == MINOTAUR_2 ||
+                    enemy.type == MINOTAUR_3;
+
+                if (!despawnableBoss &&
+                    Vector2Distance(enemy.body.position, player.body.position) >
+                        enemyDespawnRadius) {
+                    GAME.enemies.erase(GAME.enemies.begin() + i);
                 }
             }
 
@@ -3521,15 +3666,10 @@ int main() {
                     spawnEnemy(GAME.enemies, bossType);
                     GAME.bossesSpawned++;
                 } else {
-                    // As fatias crescem com as mortes: o lobo entra so depois
-                    // da trava, o esqueleto ja vem desde o primeiro spawn e vai
-                    // ficando mais comum, e o que sobra continua saindo zumbi.
-                    uniform_real_distribution<float> ranType(0.0f, 1.0f);
-
-                    for (int spawn = 0; spawn < 3; spawn++) {
-                        spawnEnemy(GAME.enemies,
-                            rollNormalEnemy(GAME.normalEnemiesKilled, ranType(gen)));
-                    }
+                    // Reposicao do que morreu. A escalada da run nao mora mais
+                    // aqui: ela esta nas levas por tempo, que vem cada vez mais
+                    // seguidas e maiores. Aqui so repoe o que saiu.
+                    spawnNormalEnemies(GAME.enemies, enemiesPerKill);
                 }
             }
 
@@ -4366,9 +4506,33 @@ int main() {
                     // ---- BALAS ----
                     // Estao no ar: passam por cima de tudo, sem ordenacao.
                     if (drawEntities) {
+                        // O risco do sprite nao esta no meio do quadro: ele
+                        // ocupa as colunas 12 a 27 e as linhas 14 a 17, entao o
+                        // centro dele cai em (20, 16). E esse ponto, e nao o
+                        // canto do quadro, que tem de ficar em cima da posicao
+                        // da bala - e tambem e por ele que o quadro gira.
+                        const float tracerFrameSize =
+                            (float)effectsSprites.projectile.height;
+                        const Vector2 tracerAnchor = { 20.0f, 16.0f };
+
                         for (const auto& bullet : GAME.projectiles) {
-                            Rectangle bulletSprite = {bullet.body.position.x, bullet.body.position.y, 8.0f, 4.0f};
-                            DrawRectanglePro(bulletSprite, (Vector2){4.0f, 2.0f}, (atan2f(bullet.direction.y, bullet.direction.x) * RAD2DEG), YELLOW);
+                            // O quadro sai do proprio tempo de voo: a bala ja
+                            // conta isso, entao a animacao nao precisa de mais
+                            // nenhum contador dentro dela.
+                            const int tracerFrame =
+                                (int)(bullet.screenTime / projectileFrameDuration) %
+                                effectsSprites.projectileFrames;
+
+                            DrawTexturePro(
+                                effectsSprites.projectile,
+                                (Rectangle){ tracerFrame * tracerFrameSize, 0.0f,
+                                             tracerFrameSize, tracerFrameSize },
+                                (Rectangle){ bullet.body.position.x,
+                                             bullet.body.position.y,
+                                             tracerFrameSize, tracerFrameSize },
+                                tracerAnchor,
+                                atan2f(bullet.direction.y, bullet.direction.x) * RAD2DEG,
+                                WHITE);
 
                             if (GAME.debugModeON)
                                 DrawRectangleLinesEx(getHitbox(bullet.body.position, bullet.body.collider), 1.0f, ORANGE);
@@ -4909,6 +5073,7 @@ int main() {
     UnloadTexture(effectsSprites.hitSpark);
     UnloadTexture(effectsSprites.dashTrail);
     UnloadTexture(effectsSprites.levelUp);
+    UnloadTexture(effectsSprites.projectile);
 
     // O lobo nao tem Dead.png: wolfSprites.dead aponta para a MESMA textura do
     // idle. Descarregar os dois daria UnloadTexture duas vezes no mesmo id.
