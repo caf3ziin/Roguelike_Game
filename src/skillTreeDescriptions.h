@@ -19,6 +19,7 @@ enum SkillBranch {
     SKILL_WEAPONS,
     SKILL_GOLD,
     SKILL_VITALITY,
+    SKILL_ARCANE,
     SKILL_EXPERIENCE,
     SKILL_CHOICE,
     SKILL_REVIVE,
@@ -37,7 +38,8 @@ int getSkillNodeCount(SkillBranch branch);
 // O main preenche isso com as constantes de verdade do jogo, entao o texto
 // nunca fica mentindo quando o balanceamento mudar.
 struct SkillValues {
-    int attackPerLevel = 0;      // dano a mais por nivel
+    int attackPerLevel = 0;      // dano fisico a mais por nivel
+    int magicPerLevel = 0;       // dano magico a mais por nivel
     int defensePerLevel = 0;     // pontos percentuais de reducao de dano por nivel
     float speedPerLevel = 0.0f;  // velocidade a mais NESTE nivel (varia por no)
     int goldChancePerLevel = 0;  // pontos percentuais de chance de drop por nivel

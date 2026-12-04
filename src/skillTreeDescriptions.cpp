@@ -19,6 +19,7 @@ static const int branchNodeCount[SKILL_BRANCH_COUNT] = {
     3,   // armas (ainda placeholder, nao compravel)
     6,   // ouro
     6,   // vitalidade
+    6,   // arcano
     4,   // experiencia
     2,   // escolha
     1    // segunda chance
@@ -56,6 +57,10 @@ static const char* vitalityNames[SKILL_MAX_NODES] = {
     "VIGOR I", "VIGOR II", "VIGOR III", "VIGOR IV", "VIGOR V", "VIGOR VI"
 };
 
+static const char* arcaneNames[SKILL_MAX_NODES] = {
+    "ARCANO I", "ARCANO II", "ARCANO III", "ARCANO IV", "ARCANO V", "ARCANO VI"
+};
+
 static const char* experienceNames[SKILL_MAX_NODES] = {
     "APRENDIZ", "VETERANO", "MESTRE", "LENDA", nullptr, nullptr
 };
@@ -81,6 +86,7 @@ const char* getSkillName(SkillBranch branch, int level) {
         case SKILL_WEAPONS:    return weaponsNames[level];
         case SKILL_GOLD:       return goldNames[level];
         case SKILL_VITALITY:   return vitalityNames[level];
+        case SKILL_ARCANE:     return arcaneNames[level];
         case SKILL_EXPERIENCE: return experienceNames[level];
         case SKILL_CHOICE:     return choiceNames[level];
         case SKILL_REVIVE:     return reviveNames[level];
@@ -98,7 +104,7 @@ const char* getSkillDescription(SkillBranch branch, int level, const SkillValues
 
     switch (branch) {
         case SKILL_ATTACK:
-            return TextFormat("+%d de dano em cada tiro", values.attackPerLevel);
+            return TextFormat("+%d de dano fisico (tiro e machado)", values.attackPerLevel);
 
         case SKILL_DEFENSE:
             return TextFormat("-%d%% do dano que voce recebe", values.defensePerLevel);
@@ -123,6 +129,9 @@ const char* getSkillDescription(SkillBranch branch, int level, const SkillValues
 
         case SKILL_VITALITY:
             return TextFormat("+%d de vida maxima", values.healthPerLevel);
+
+        case SKILL_ARCANE:
+            return TextFormat("+%d de dano magico (poderes)", values.magicPerLevel);
 
         case SKILL_EXPERIENCE:
             return TextFormat("+%d%% de experiencia ganha", values.xpPercentPerLevel);

@@ -1,4 +1,4 @@
-#include "powers.h"
+#include "Powers.h"
 
 #include <stdio.h>    // snprintf
 #include <string.h>
@@ -25,10 +25,10 @@ void PowerRuntime::reset() {
     auraFlash = 0.0f;
 
     lightningTimer = 0.0f;
-    lightningFrom = { 0, 0 };
     lightningTo = { 0, 0 };
     lightningFlash = 0.0f;
 
+    shrapnelTimer = 0.0f;
     shrapnelAt = { 0, 0 };
     shrapnelFlash = 0.0f;
     shrapnelRadiusDrawn = 0.0f;

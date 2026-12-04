@@ -76,7 +76,7 @@ enum UpgradeId {
     UP_DAMAGE, UP_MAX_HEALTH, UP_DEFENSE, UP_SPEED,
     UP_FIRE_RATE, UP_DASH_COOLDOWN, UP_MAGNET, UP_HEAL,
     UP_MULTISHOT, UP_PIERCE, UP_DASH_DAMAGE, UP_LIFESTEAL,
-    UP_SMG, UP_REGEN, UP_RANGE,
+    UP_SMG, UP_REGEN, UP_RANGE, UP_MAGIC,
     UPGRADE_COUNT
 };
 
@@ -133,7 +133,18 @@ struct PlayerRunStats {
     // de ser luxo e virou a saida de cerco. Ainda um pouco acima do lobo (3,5),
     // entao da para escapar dele raspando.
     float speed = 3.8f;
+    // Dano FISICO: bala, machado e a investida do dash. Sobe pelo ramo de
+    // ataque da arvore e pela carta FORCA.
     int attackPower = 10;
+
+    // Dano MAGICO: tudo que vem dos poderes. Comeca no mesmo 10 de proposito -
+    // os poderes sao dados de graca a cada cinco niveis, e se eles dependessem
+    // de um investimento que o player ainda nao fez, chegariam causando zero e
+    // pareceriam quebrados. Sobe pelo ramo ARCANO e pela carta ARCANO.
+    //
+    // Separar os dois e o que cria build: antes um numero so alimentava o tiro
+    // E os seis poderes, entao nao havia escolha nenhuma a fazer.
+    int magicPower = 10;
     int defense = 0;
 
     // Cadencia de tiro: attackDelay e o intervalo minimo entre dois disparos.

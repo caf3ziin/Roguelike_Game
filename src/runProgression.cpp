@@ -15,7 +15,7 @@ using namespace std;
 // existam pelo menos 3 melhorias disponiveis para sortear, por mais longa que
 // a run seja. Sem elas a tela poderia abrir com menos de 3 cartas.
 const Upgrade UPGRADES[UPGRADE_COUNT] = {
-    { "FORCA",        "+4 de dano por tiro",                0 },
+    { "FORCA",        "+4 de dano fisico (tiro)",           0 },
     { "VITALIDADE",   "+20 de vida maxima e atual",         0 },
     { "+ARMADURA",    "+3 de defesa",                       0 },
     { "AGILIDADE",    "+1 de velocidade de movimento",      5 },
@@ -30,6 +30,7 @@ const Upgrade UPGRADES[UPGRADE_COUNT] = {
     { "SMG",          "dispara 2x mais rapido",             1, UP_MULTISHOT },
     { "REGENERACAO",  "+0.5 de vida por segundo",           4 },
     { "+ALCANCE",     "o tiro vai 25% mais longe",          4 },
+    { "ARCANO",       "+4 de dano magico (poderes)",        0 },
 };
 
 // ---------------------------------------------------------------------------
@@ -357,7 +358,11 @@ bool upgradeStatusLine(int id, const PlayerRunStats& stats,
 
     switch (id) {
         case UP_DAMAGE:
-            snprintf(out, outSize, "+%d de dano no total", stats.attackPower - base.attackPower);
+            snprintf(out, outSize, "+%d de dano fisico", stats.attackPower - base.attackPower);
+            break;
+
+        case UP_MAGIC:
+            snprintf(out, outSize, "+%d de dano magico", stats.magicPower - base.magicPower);
             break;
 
         case UP_DEFENSE:
@@ -514,6 +519,13 @@ void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run) {
 
         case UP_RANGE:
             stats.projectileRange *= projectileRangeGrowth;
+            break;
+
+        case UP_MAGIC:
+            // Irma da FORCA, do outro lado da moeda: uma alimenta o tiro, a
+            // outra os poderes. Sem teto, pelo mesmo motivo que a FORCA nao
+            // tem - e a carta que mantem a build viva a run inteira.
+            stats.magicPower += 4;
             break;
 
         default:

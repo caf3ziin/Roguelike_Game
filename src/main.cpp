@@ -5,7 +5,7 @@
 #include "worldGeneration.h"
 #include "runProgression.h"   // xp, nivel e melhorias da run
 #include "Pathfinding.h"      // A* e linha de visada, para a perseguicao
-#include "powers.h"           // poderes da run: o eixo que fere varios de uma vez
+#include "Powers.h"           // poderes da run: o eixo que fere varios de uma vez
 #include <algorithm>   // sort, para a ordenacao por Y do desenho
 #include <math.h>
 #include <stdio.h>   // sscanf, para ler o settings.txt; remove, para apagar o save
@@ -213,6 +213,12 @@ struct Enemy {
     // sem ela um orbe parado em cima de um zumbi o mataria em dois frames, e
     // com ela global um unico inimigo encostado bloquearia todos os outros.
     float orbitHitTimer = 0.0f;
+
+    // O ULTIMO dano que este inimigo levou veio de um estilhaco? E o que
+    // impede a reacao em cadeia: quem morre pelo estouro nao dispara outro.
+    // Guarda a ultima fonte, e nao "ja foi tocado pelo estilhaco", porque um
+    // inimigo ferido pelo estouro e morto a bala DEVE estourar normalmente.
+    bool lastHitWasShrapnel = false;
 };
 
 // Ouro largado no chao por um inimigo morto. Fica parado ate o player chegar
@@ -418,6 +424,7 @@ struct Players : PlayerRunStats {
 
     // Ramos novos da arvore.
     int vitalityLevel = 0;     // vida maxima permanente
+    int arcaneLevel = 0;       // dano magico permanente
     int experienceLevel = 0;   // xp ganho a mais
     int choiceLevel = 0;       // cartas a mais na tela de melhoria
     int reviveLevel = 0;       // revives por run
@@ -685,6 +692,9 @@ struct EffectsSprites {
     // heal_sparkle.png: 96x16 = 6 quadros de 16x16 (o brilho sobre o player)
     Texture2D healSparkle;
     int healSparkleFrames = 6;
+
+    // lightning_strike.png: 80x16 = 5 quadros de 16x16
+    Texture2D lightning;
 };
 EffectsSprites effectsSprites;
 
@@ -1045,10 +1055,11 @@ void damagePlayer(int rawDamage) {
 // quem tem). A morte em si nao e tratada aqui de proposito: quem cuida disso e
 // o laco de limpeza, que ja sabe contar morte, largar ouro e xp e disparar o
 // estilhaco - um caminho so para morrer, venha o golpe de onde vier.
-void damageEnemyFromPower(Enemy& enemy, int damage) {
+void damageEnemyFromPower(Enemy& enemy, int damage, bool fromShrapnel = false) {
     if (damage < 1)
         damage = 1;
 
+    enemy.lastHitWasShrapnel = fromShrapnel;
     enemy.healthPoints -= damage;
     enemy.hitFlashTimer = enemyHitFlashTime;
     enemy.hitAnimTimer = enemyHitAnimTime;
@@ -1057,7 +1068,9 @@ void damageEnemyFromPower(Enemy& enemy, int damage) {
 // Dano de poder a partir de uma fatia do ataque do player. Piso de 1 para que
 // nenhum poder chegue a causar zero, por menor que seja a fatia.
 int powerDamage(float scale) {
-    const int damage = (int)(player.attackPower * scale);
+    // MAGICO, e nao fisico: e isto que separa as duas builds. Investir em tiro
+    // deixou de melhorar os poderes de graca.
+    const int damage = (int)(player.magicPower * scale);
     return damage < 1 ? 1 : damage;
 }
 
@@ -1650,6 +1663,7 @@ void loadSaveState() {
     player.goldDropLevel   = readSavedInt(fileText, "goldDropLevel",   player.goldDropLevel);
     player.goldAmountLevel = readSavedInt(fileText, "goldAmountLevel", player.goldAmountLevel);
     player.vitalityLevel   = readSavedInt(fileText, "vitalityLevel",   player.vitalityLevel);
+    player.arcaneLevel     = readSavedInt(fileText, "arcaneLevel",     player.arcaneLevel);
     player.experienceLevel = readSavedInt(fileText, "experienceLevel", player.experienceLevel);
     player.choiceLevel     = readSavedInt(fileText, "choiceLevel",     player.choiceLevel);
     player.reviveLevel     = readSavedInt(fileText, "reviveLevel",     player.reviveLevel);
@@ -1672,6 +1686,7 @@ void loadSaveState() {
     player.movementLevel   = clampLevel(player.movementLevel,   SKILL_MOVEMENT);
     player.goldLevel       = clampLevel(player.goldLevel,       SKILL_GOLD);
     player.vitalityLevel   = clampLevel(player.vitalityLevel,   SKILL_VITALITY);
+    player.arcaneLevel     = clampLevel(player.arcaneLevel,     SKILL_ARCANE);
     player.experienceLevel = clampLevel(player.experienceLevel, SKILL_EXPERIENCE);
     player.choiceLevel     = clampLevel(player.choiceLevel,     SKILL_CHOICE);
     player.reviveLevel     = clampLevel(player.reviveLevel,     SKILL_REVIVE);
@@ -1695,6 +1710,7 @@ void saveGame() {
         "goldDropLevel=%d\n"
         "goldAmountLevel=%d\n"
         "vitalityLevel=%d\n"
+        "arcaneLevel=%d\n"
         "experienceLevel=%d\n"
         "choiceLevel=%d\n"
         "reviveLevel=%d\n",
@@ -1706,6 +1722,7 @@ void saveGame() {
         player.goldDropLevel,
         player.goldAmountLevel,
         player.vitalityLevel,
+        player.arcaneLevel,
         player.experienceLevel,
         player.choiceLevel,
         player.reviveLevel));
@@ -1979,6 +1996,8 @@ int main() {
         LoadTexture("resources/sprites/effects/heal_orb.png");
     effectsSprites.healSparkle =
         LoadTexture("resources/sprites/effects/heal_sparkle.png");
+    effectsSprites.lightning =
+        LoadTexture("resources/sprites/effects/lightning_strike.png");
 
     // Entrega as texturas ao worldGeneration. Precisa vir antes de gerar o
     // mundo: o tamanho de cada prop sai da proporcao do sprite.
@@ -2211,6 +2230,7 @@ int main() {
     const int weaponsCosts[]    = { 10, 20, 30 };
     const int goldCosts[]       = { 5, 15, 25, 40, 65, 100 };   // sempre o mais barato
     const int vitalityCosts[]   = { 10, 20, 30, 50, 80, 120 };
+    const int arcaneCosts[]     = { 10, 20, 30, 50, 80, 120 };
     const int experienceCosts[] = { 40, 70, 110, 160 };
     const int choiceCosts[]     = { 120, 260 };
     const int reviveCosts[]     = { 200 };
@@ -2241,6 +2261,7 @@ int main() {
         { SKILL_DEFENSE,    &player.defenseLevel,    defenseCosts,    6, -158.0f, 108.0f, &defenseStatsIcon },
         { SKILL_MOVEMENT,   &player.movementLevel,   movementCosts,   6,  -22.0f, 108.0f, &speedStatsIcon   },
         { SKILL_VITALITY,   &player.vitalityLevel,   vitalityCosts,   6,   25.0f, 130.0f, nullptr           },
+        { SKILL_ARCANE,     &player.arcaneLevel,     arcaneCosts,     6,  -135.0f, 150.0f, nullptr          },
         { SKILL_EXPERIENCE, &player.experienceLevel, experienceCosts, 4,   70.0f, 130.0f, nullptr           },
         { SKILL_CHOICE,     &player.choiceLevel,     choiceCosts,     2,  110.0f, 130.0f, nullptr           },
         { SKILL_REVIVE,     &player.reviveLevel,     reviveCosts,     1,  155.0f, 130.0f, nullptr           },
@@ -2267,6 +2288,7 @@ int main() {
     // Ramos novos. Vitalidade e o buraco mais obvio que a arvore tinha: sem
     // ela a vida base de 100 era o teto de erro do player a run inteira.
     const int healthPerVitalityLevel = 15;
+    const int magicPowerPerLevel = 5;   // irmao do attackPowerPerLevel
     const int xpPercentPerLevel = 12;
     const int revivePercent = 40;
 
@@ -2285,6 +2307,7 @@ int main() {
 
     const SkillValues skillValues = {
         .attackPerLevel = attackPowerPerLevel,
+        .magicPerLevel = magicPowerPerLevel,
         .defensePerLevel = defensePerLevel,
         .speedPerLevel = movementSpeedPerLevel[0],   // trocado por no no tooltip
         .goldChancePerLevel = (int)(goldDropChancePerLevel * 100.0f),
@@ -2305,6 +2328,7 @@ int main() {
         const Players playerDefaults;
 
         player.attackPower = playerDefaults.attackPower + player.attackLevel * attackPowerPerLevel;
+        player.magicPower  = playerDefaults.magicPower  + player.arcaneLevel * magicPowerPerLevel;
         player.defense     = playerDefaults.defense     + player.defenseLevel * defensePerLevel;
         player.speed       = playerDefaults.speed;
 
@@ -2335,6 +2359,7 @@ int main() {
         player.goldDropLevel = 0;
         player.goldAmountLevel = 0;
         player.vitalityLevel = 0;
+        player.arcaneLevel = 0;
         player.experienceLevel = 0;
         player.choiceLevel = 0;
         player.reviveLevel = 0;
@@ -2373,8 +2398,103 @@ int main() {
 
     layoutLevelUpCards(levelUpBaseCards);
 
+    // Esta aberto o quadro de status na tela de melhoria? Fica fora do
+    // GameStructure porque e estado de interface, nao de jogo: fechar o jogo
+    // com ele aberto nao muda nada.
+    bool levelUpStatsOpen = false;
+
+    // ---------------- QUADRO DE STATUS DA RUN ----------------
+    // Um desenho so, usado na pausa E na tela de melhoria. Com dois stats de
+    // dano e seis poderes, o player precisa de um lugar onde conferir o que ele
+    // de fato tem - antes disso a unica forma era contar as cartas de cabeca.
+    auto drawRunStatsPanel = [&](Rectangle area) {
+        DrawRectangleRec(area, Fade((Color){ 18, 20, 28, 255 }, 0.96f));
+        DrawRectangleLinesEx(area, 2.0f, Fade(WHITE, 0.55f));
+
+        DrawText("STATUS DA RUN", (int)area.x + 18, (int)area.y + 14, 20, GOLD);
+
+        struct StatLine { const char* label; const char* value; Color color; };
+
+        // Os dois stats de dano vem primeiro e coloridos: sao eles que dizem
+        // em que build o player esta, e e a pergunta que ele abre o quadro
+        // para responder.
+        const StatLine stats[] = {
+            { "ataque fisico", TextFormat("%d", player.attackPower),
+              (Color){ 255, 170, 90, 255 } },
+            { "ataque magico", TextFormat("%d", player.magicPower),
+              (Color){ 170, 140, 255, 255 } },
+            { "vida",          TextFormat("%d / %d", player.healthPoints,
+                                          player.maxHealthPoints), WHITE },
+            { "defesa",        TextFormat("%d%%", player.defense), WHITE },
+            { "velocidade",    TextFormat("%.1f", player.speed), WHITE },
+            { "tiros por seg", TextFormat("%.2f", player.attackDelay > 0.0f
+                                          ? 1.0f / player.attackDelay : 0.0f), WHITE },
+            { "projeteis",     TextFormat("%d", player.projectileCount), WHITE },
+            { "perfuracao",    TextFormat("%d", player.projectilePierce), WHITE },
+            { "alcance",       TextFormat("%.0f", player.projectileRange), WHITE },
+            { "dano do dash",  TextFormat("%d", player.dashDamage), WHITE },
+            { "dash a cada",   TextFormat("%.1fs", player.dashCooldown), WHITE },
+            { "regeneracao",   TextFormat("%.1f/s", player.healthRegen), WHITE },
+            { "vampirismo",    TextFormat("%d", player.lifeSteal), WHITE },
+            { "raio de coleta",TextFormat("%.0f%%", player.magnetScale * 100.0f), WHITE },
+        };
+        const int statCount = (int)(sizeof(stats) / sizeof(stats[0]));
+
+        const int lineHeight = 21;
+        int lineY = (int)area.y + 48;
+
+        for (int i = 0; i < statCount; i++) {
+            DrawText(stats[i].label, (int)area.x + 18, lineY, 16, Fade(WHITE, 0.6f));
+
+            // Valor encostado na direita: a coluna de numeros fica alinhada e
+            // da para comparar de relance.
+            DrawText(stats[i].value,
+                (int)(area.x + area.width - 18) - MeasureText(stats[i].value, 16),
+                lineY, 16, stats[i].color);
+
+            lineY += lineHeight;
+        }
+
+        lineY += 8;
+        DrawLineEx((Vector2){ area.x + 18, (float)lineY },
+                   (Vector2){ area.x + area.width - 18, (float)lineY },
+                   1.0f, Fade(WHITE, 0.25f));
+        lineY += 12;
+
+        DrawText(TextFormat("PODERES  %d / %d",
+                 GAME.powers.usedSlots(), powerSlotCount),
+            (int)area.x + 18, lineY, 16, (Color){ 200, 150, 255, 255 });
+        lineY += lineHeight + 2;
+
+        bool anyPower = false;
+
+        for (int i = 0; i < POWER_COUNT; i++) {
+            if (GAME.powers.level[i] <= 0)
+                continue;
+
+            anyPower = true;
+
+            DrawText(POWERS[i].name, (int)area.x + 18, lineY, 16, Fade(WHITE, 0.75f));
+
+            const char* levelText = TextFormat("nivel %d", GAME.powers.level[i]);
+            DrawText(levelText,
+                (int)(area.x + area.width - 18) - MeasureText(levelText, 16),
+                lineY, 16, WHITE);
+
+            lineY += lineHeight;
+        }
+
+        if (!anyPower)
+            DrawText("nenhum ainda", (int)area.x + 18, lineY, 16, Fade(WHITE, 0.4f));
+    };
+
     // Fica abaixo das cartas e so responde depois que uma delas e marcada.
     const Rectangle levelUpConfirmButton = { 490.0f, 538.0f, 300.0f, 54.0f };
+
+    // Abre e fecha o quadro de status por cima da tela de melhoria. No canto,
+    // longe das cartas: quem nao quiser nem repara que existe.
+    const Rectangle levelUpStatsButton = { 40.0f, 548.0f, 210.0f, 44.0f };
+    const Rectangle levelUpStatsPanel = { 390.0f, 70.0f, 500.0f, 560.0f };
 
     // Sorteia 3 melhorias DISTINTAS entre as disponiveis e abre a tela. Nao
     // mexe no worldTimeScale: o congelamento vem do proprio gameState, que e
@@ -2447,6 +2567,9 @@ int main() {
         skillTreePan.y = Clamp(skillTreePan.y, minPanY, maxPanY);
     };
     const Rectangle pauseWindow = { 440.0f, 150.0f, 400.0f, 420.0f };
+    // Alto o bastante para o pior caso: 14 linhas de stat mais os seis
+    // poderes no nivel maximo (511px de conteudo).
+    const Rectangle pauseStatsPanel = { 860.0f, 86.0f, 390.0f, 548.0f };
     const Rectangle resumeButton = { 490.0f, 260.0f, 300.0f, 55.0f };
     const Rectangle restartButton = { 490.0f, 330.0f, 300.0f, 55.0f };
     const Rectangle menuButton = { 490.0f, 400.0f, 300.0f, 55.0f };
@@ -2746,14 +2869,30 @@ int main() {
 
             // ---- RELAMPAGO ----
             if (powers.lightningFlash > 0.0f) {
-                const float fade = powers.lightningFlash / lightningFlashTime;
+                // O quadro sai do quanto do tempo de tela ja passou, e nao de
+                // um contador proprio: a animacao termina exatamente junto com
+                // o brilho, sem sobrar quadro nem faltar.
+                const float played =
+                    1.0f - Clamp(powers.lightningFlash / lightningFlashTime, 0.0f, 1.0f);
 
-                DrawLineEx(powers.lightningFrom, powers.lightningTo, 5.0f,
-                    Fade((Color){ 180, 220, 255, 255 }, fade));
-                DrawLineEx(powers.lightningFrom, powers.lightningTo, 2.0f,
-                    Fade(WHITE, fade));
-                DrawCircleV(powers.lightningTo, 16.0f * fade,
-                    Fade((Color){ 200, 230, 255, 255 }, 0.6f * fade));
+                int frame = (int)(played * lightningFrames);
+                if (frame >= lightningFrames)
+                    frame = lightningFrames - 1;
+
+                const float frameSize = (float)effectsSprites.lightning.height;
+                const float drawSize = frameSize * lightningDrawScale;
+
+                // Base do quadro no chao do alvo: o raio DESCE, entao e o pe
+                // dele que tem de marcar onde bateu. Centralizar deixaria o
+                // impacto pairando acima do inimigo.
+                DrawTexturePro(
+                    effectsSprites.lightning,
+                    (Rectangle){ frame * frameSize, 0.0f, frameSize, frameSize },
+                    (Rectangle){ powers.lightningTo.x, powers.lightningTo.y + 26.0f,
+                                 drawSize, drawSize },
+                    (Vector2){ drawSize / 2.0f, drawSize },
+                    0.0f,
+                    WHITE);
             }
         }
 
@@ -2984,9 +3123,9 @@ int main() {
                 quitRequested = true;
             }
 
-            // CTRL+F12 apaga o save. So no menu principal: no meio de uma run
+            // CTRL+F10 apaga o save. So no menu principal: no meio de uma run
             // isso tiraria os upgrades que a partida esta usando. O CTRL junto
-            // evita perder tudo num F12 sem querer.
+            // evita perder tudo num F10 sem querer.
             // F10 e nao F12: a raylib usa F12 para tirar screenshot por conta
             // propria, e nao da para desligar isso sem recompilar a biblioteca.
             // Quem fosse apagar o save enchia a pasta do jogo de png.
@@ -3156,6 +3295,10 @@ int main() {
                             case SKILL_VITALITY:
                                 player.maxHealthPoints += healthPerVitalityLevel;
                                 player.healthPoints += healthPerVitalityLevel;
+                                break;
+
+                            case SKILL_ARCANE:
+                                player.magicPower += magicPowerPerLevel;
                                 break;
 
                             case SKILL_EXPERIENCE:
@@ -3459,6 +3602,7 @@ int main() {
 
                         if (CheckCollisionRecs(dashBox, enemyBox)) {
                             enemy.healthPoints -= player.dashDamage;
+                            enemy.lastHitWasShrapnel = false;
                             enemy.hitFlashTimer = enemyHitFlashTime;
                             enemy.hitAnimTimer = enemyHitAnimTime;
                             enemy.hitByCurrentDash = true;
@@ -3599,7 +3743,24 @@ int main() {
         if (frameState == LEVEL_UP && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             const Vector2 cardCursor = GetMousePosition();
 
-            for (int slot = 0; slot < GAME.run.choiceCount; slot++) {
+            // O quadro de status e desenhado POR CIMA das cartas, entao o
+            // clique nele tem de ser consumido antes - senao escolheria a carta
+            // que estiver embaixo.
+            bool clickUsedByStats = false;
+
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                const Vector2 statsClick = GetMousePosition();
+
+                if (CheckCollisionPointRec(statsClick, levelUpStatsButton)) {
+                    levelUpStatsOpen = !levelUpStatsOpen;
+                    clickUsedByStats = true;
+                } else if (levelUpStatsOpen &&
+                           CheckCollisionPointRec(statsClick, levelUpStatsPanel)) {
+                    clickUsedByStats = true;
+                }
+            }
+
+            for (int slot = 0; slot < GAME.run.choiceCount && !clickUsedByStats; slot++) {
                 if (GAME.run.choices[slot] < 0)
                     continue;
 
@@ -3614,6 +3775,8 @@ int main() {
             if (GAME.run.selected >= 0 &&
                 CheckCollisionPointRec(cardCursor, levelUpConfirmButton)) {
                 const int chosenCard = GAME.run.choices[GAME.run.selected];
+
+                levelUpStatsOpen = false;   // nao carrega aberto para a proxima tela
 
                 if (levelUpIsPower) {
                     applyPower(chosenCard, GAME.powers);
@@ -4147,6 +4310,7 @@ int main() {
 
                             if (directionDot >= attackCos) {
                                 enemy.healthPoints -= axeAttackDamage;
+                                enemy.lastHitWasShrapnel = false;
                                 enemy.hitFlashTimer = enemyHitFlashTime;
                                 enemy.hitAnimTimer = enemyHitAnimTime;
                             }
@@ -4182,6 +4346,7 @@ int main() {
                         bullet.markHit(enemy.id);
                         bullet.life--;
                         enemy.healthPoints -= bullet.damage;
+                        enemy.lastHitWasShrapnel = false;
                         enemy.hitAnimTimer = enemyHitAnimTime;
                         enemy.hitFlashTimer = enemyHitFlashTime;
 
@@ -4312,7 +4477,13 @@ int main() {
                     // um estouro.
                     const int shrapnelLevel = GAME.powers.level[POWER_SHRAPNEL];
 
-                    if (shrapnelLevel > 0) {
+                    // Tres travas, e as tres fazem falta: a espera impede o
+                    // estouro continuo numa horda, o marcador corta a reacao em
+                    // cadeia, e a escala (agora magica) segurou o numero.
+                    if (shrapnelLevel > 0 &&
+                        GAME.powers.shrapnelTimer <= 0.0f &&
+                        !enemy.lastHitWasShrapnel) {
+                        GAME.powers.shrapnelTimer = shrapnelCooldown[shrapnelLevel - 1];
                         const float radius = shrapnelRadius[shrapnelLevel - 1];
                         const int damage =
                             powerDamage(shrapnelDamageScale[shrapnelLevel - 1]);
@@ -4326,7 +4497,7 @@ int main() {
 
                             if (Vector2Distance(neighbour.body.position,
                                                 enemy.body.position) <= radius)
-                                damageEnemyFromPower(neighbour, damage);
+                                damageEnemyFromPower(neighbour, damage, true);
                         }
 
                         GAME.powers.shrapnelAt = enemy.body.position;
@@ -4630,6 +4801,7 @@ int main() {
                     powers.auraFlash      = fmaxf(0.0f, powers.auraFlash - delta);
                     powers.lightningFlash = fmaxf(0.0f, powers.lightningFlash - delta);
                     powers.shrapnelFlash  = fmaxf(0.0f, powers.shrapnelFlash - delta);
+                    powers.shrapnelTimer  = fmaxf(0.0f, powers.shrapnelTimer - delta);
                     powers.dragonFlash    = fmaxf(0.0f, powers.dragonFlash - delta);
                     powers.whipFlash      = fmaxf(0.0f, powers.whipFlash - delta);
 
@@ -4732,10 +4904,6 @@ int main() {
                                 Enemy& target = GAME.enemies[candidates[picked]];
                                 damageEnemyFromPower(target, damage);
 
-                                powers.lightningFrom = {
-                                    target.body.position.x,
-                                    target.body.position.y - 220.0f
-                                };
                                 powers.lightningTo = target.body.position;
                                 powers.lightningFlash = lightningFlashTime;
 
@@ -5000,17 +5168,19 @@ int main() {
                 );
 
                 // Aviso do reset e a confirmacao de que ele aconteceu. Sem isso
-                // o CTRL+F12 apaga tudo sem dar nenhum sinal na tela.
+                // o CTRL+F10 apaga tudo sem dar nenhum sinal na tela.
                 // Preso ao menuButtonsActive: com as configuracoes abertas por
                 // cima, a tecla nao responde, entao a dica nao deve aparecer.
                 if (menuButtonsActive)
-                    DrawText("CTRL+F12 - Resetar o save",
+                    DrawText("CTRL+F10 - Resetar o save",
                         10, GAME.screen.Height - 28, 18, Fade(WHITE, 0.6f));
 
-                if (menuButtonsActive && saveResetMessageTimer > 0.0f)
+                if (menuButtonsActive && saveResetMessageTimer > 0.0f) {
+                    DrawRectangle(GAME.screen.Center.x - MeasureText("SAVE RESETADO", 24) / 2 - 10, GAME.screen.Center.y - 5, MeasureText("SAVE RESETADO", 24) + 20, 30, BLACK);
                     DrawText("SAVE RESETADO",
                         (int)GAME.screen.Center.x - MeasureText("SAVE RESETADO", 24) / 2,
-                        (int)GAME.screen.Center.y + 210, 24, GOLD);
+                        (int)GAME.screen.Center.y, 24, GOLD);
+                }
             } else if (GAME.gameState == DIFFICULTY) {
                 // ---- TELA DE ESCOLHA DE DIFICULDADE ----
                 DrawTexturePro(
@@ -5946,6 +6116,11 @@ int main() {
                     DrawRectangleLinesEx(pauseWindow, 3.0f, WHITE);
                     DrawText("PAUSADO", 555, 185, 36, WHITE);
 
+                    // Quadro de status ao LADO da janela da pausa, nao dentro:
+                    // os botoes continuam exatamente onde o player ja sabe que
+                    // eles estao.
+                    drawRunStatsPanel(pauseStatsPanel);
+
                     const Rectangle pauseButtons[] = {
                         resumeButton, restartButton, menuButton, settingsButton
                     };
@@ -6161,6 +6336,27 @@ int main() {
                     }
                 }
 
+                // ---- botao do quadro de status ----
+                // No canto, longe das cartas: quem nao quiser nem repara. O
+                // rotulo diz o que o clique FAZ, nao o que esta acontecendo.
+                {
+                    const bool statsHovered =
+                        CheckCollisionPointRec(cardCursor, levelUpStatsButton);
+
+                    DrawRectangleRec(levelUpStatsButton,
+                        statsHovered ? (Color){ 60, 60, 80, 255 }
+                                     : (Color){ 38, 38, 52, 255 });
+                    DrawRectangleLinesEx(levelUpStatsButton, 2.0f, Fade(WHITE, 0.6f));
+
+                    const char* statsLabel =
+                        levelUpStatsOpen ? "FECHAR STATUS" : "VER STATUS";
+
+                    DrawText(statsLabel,
+                        (int)(levelUpStatsButton.x + levelUpStatsButton.width / 2.0f) -
+                            MeasureText(statsLabel, 18) / 2,
+                        (int)levelUpStatsButton.y + 13, 18, WHITE);
+                }
+
                 // ---- botao de confirmar ----
                 // Cinza e inerte enquanto nada esta marcado; verde e clicavel
                 // assim que uma carta e escolhida.
@@ -6184,6 +6380,29 @@ int main() {
                             MeasureText(confirmText, confirmSize) / 2,
                         (int)levelUpConfirmButton.y + 16, confirmSize,
                         confirmReady ? WHITE : Fade(WHITE, 0.45f));
+                }
+
+                // O quadro aberto fica POR CIMA das cartas, com um veu atras:
+                // enquanto ele esta aberto a tela inteira e sobre ele.
+                if (levelUpStatsOpen) {
+                    DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height,
+                        Fade(BLACK, 0.65f));
+                    drawRunStatsPanel(levelUpStatsPanel);
+
+                    const char* closeHint = "clique em FECHAR STATUS para voltar";
+                    DrawText(closeHint,
+                        (int)GAME.screen.Center.x - MeasureText(closeHint, 14) / 2,
+                        (int)(levelUpStatsPanel.y + levelUpStatsPanel.height) + 10,
+                        14, Fade(WHITE, 0.5f));
+
+                    // O botao e redesenhado por cima do veu: ele e a unica
+                    // coisa clicavel enquanto o quadro esta aberto.
+                    DrawRectangleRec(levelUpStatsButton, (Color){ 60, 60, 80, 255 });
+                    DrawRectangleLinesEx(levelUpStatsButton, 2.0f, WHITE);
+                    DrawText("FECHAR STATUS",
+                        (int)(levelUpStatsButton.x + levelUpStatsButton.width / 2.0f) -
+                            MeasureText("FECHAR STATUS", 18) / 2,
+                        (int)levelUpStatsButton.y + 13, 18, WHITE);
                 }
 
                 // Avisa que ainda vem mais escolha, senao o player estranha a
@@ -6649,6 +6868,7 @@ int main() {
     UnloadTexture(effectsSprites.projectile);
     UnloadTexture(effectsSprites.healOrb);
     UnloadTexture(effectsSprites.healSparkle);
+    UnloadTexture(effectsSprites.lightning);
 
     // O lobo nao tem Dead.png: wolfSprites.dead aponta para a MESMA textura do
     // idle. Descarregar os dois daria UnloadTexture duas vezes no mesmo id.

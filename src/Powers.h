@@ -82,13 +82,31 @@ inline constexpr float lightningInterval[powerMaxLevel] = { 2.4f, 1.8f, 1.3f };
 inline constexpr float lightningDamageScale[powerMaxLevel] = { 1.40f, 1.60f, 1.80f };
 inline constexpr int   lightningTargets[powerMaxLevel]  = { 1, 1, 2 };
 inline constexpr float lightningRange = 430.0f;
-inline constexpr float lightningFlashTime = 0.18f;
+
+// lightning_strike.png: 80x16 = 5 quadros de 16x16. Desenhado em 4x (64x64),
+// com a base do quadro no chao do alvo - o raio desce, entao e o pe dele que
+// marca onde bateu.
+inline constexpr int   lightningFrames = 5;
+inline constexpr float lightningDrawScale = 4.0f;
+// Dobrado: em 0,18s o raio aparecia e sumia antes de o olho pegar.
+inline constexpr float lightningFlashTime = 0.36f;
 
 // ---- ESTILHACO ----
 // Passivo puro, e o unico que fica MELHOR quanto mais inimigo junta: cada
 // morte fere os vizinhos, e em horda isso vira reacao em cadeia.
 inline constexpr float shrapnelRadius[powerMaxLevel]      = { 62.0f, 82.0f, 104.0f };
-inline constexpr float shrapnelDamageScale[powerMaxLevel] = { 0.60f, 0.80f, 1.00f };
+// Metade do que era (0,60/0,80/1,00), e nao um quarto: quem estava quebrando o
+// poder nao era o numero, era a CADEIA e a falta de espera - cada morte
+// disparava um estouro que matava mais gente que disparava mais estouros.
+// Com a cadeia cortada e a espera abaixo, o teto de dano por segundo esta
+// travado, e derrubar o numero tambem deixaria o poder sem funcao nenhuma.
+// O papel dele agora e amolecer a aglomeracao para a bala terminar, e nao
+// matar sozinho.
+inline constexpr float shrapnelDamageScale[powerMaxLevel] = { 0.35f, 0.48f, 0.62f };
+
+// Espera entre um estouro e o proximo. Sem ela o poder disparava em TODA morte
+// e, numa aglomeracao, virava uma parede de dano continua.
+inline constexpr float shrapnelCooldown[powerMaxLevel]    = { 2.0f, 1.5f, 1.0f };
 inline constexpr float shrapnelFlashTime = 0.25f;
 
 // ---- SOPRO DE DRAGAO ----
@@ -107,7 +125,8 @@ inline constexpr float whipInterval[powerMaxLevel]    = { 1.4f, 1.1f, 0.8f };
 inline constexpr float whipLength[powerMaxLevel]      = { 155.0f, 190.0f, 225.0f };
 inline constexpr float whipDamageScale[powerMaxLevel] = { 0.70f, 0.85f, 1.00f };
 inline constexpr float whipHeight = 44.0f;
-inline constexpr float whipFlashTime = 0.18f;
+// Dobrado pelo mesmo motivo do raio.
+inline constexpr float whipFlashTime = 0.36f;
 
 // ---------------------------------------------------------------------------
 //  ESTADO EM TEMPO DE EXECUCAO
@@ -123,12 +142,12 @@ struct PowerRuntime {
     float auraFlash = 0.0f;           // so visual: o pulso do circulo
 
     float lightningTimer = 0.0f;
-    Vector2 lightningFrom = { 0, 0 }; // ultimo raio desenhado
-    Vector2 lightningTo = { 0, 0 };
+    Vector2 lightningTo = { 0, 0 };   // onde o ultimo raio bateu
     float lightningFlash = 0.0f;
 
-    // O estilhaco nao tem relogio: dispara na morte. O que fica guardado e so
-    // o circulo da ultima explosao, para desenhar o estouro.
+    // Relogio do estilhaco: ele dispara na morte, mas so se a espera tiver
+    // acabado. O resto aqui e o circulo da ultima explosao, para desenhar.
+    float shrapnelTimer = 0.0f;
     Vector2 shrapnelAt = { 0, 0 };
     float shrapnelFlash = 0.0f;
     float shrapnelRadiusDrawn = 0.0f;
