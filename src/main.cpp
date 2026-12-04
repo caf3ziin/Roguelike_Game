@@ -579,6 +579,12 @@ const float enemyHitFlashTime = 0.18f;
 // Quanto dura cada quadro do risco da bala. Curto: sao 6 quadros e a bala vive
 // menos de um segundo, entao o risco tem que tremer rapido para dar o efeito.
 const float projectileFrameDuration = 0.04f;
+
+// O quanto o risco da bala e ampliado na tela. A planilha e de 32x32 com o
+// risco ocupando 16x4 pixels dentro dela: em 1x aquilo some no meio da horda.
+// Em 1,5x ele fica com 24x6 na tela - da para acompanhar o tiro sem o risco
+// tapar o que esta na frente do player.
+const float projectileDrawScale = 1.5f;
 EnemySprites minotaur1Sprites;
 EnemySprites minotaur2Sprites;
 EnemySprites minotaur3Sprites;
@@ -3068,6 +3074,8 @@ int main() {
                 GAME.gameState = MENU;
             else if (GAME.gameState == DIFFICULTY)
                 GAME.gameState = MENU;
+            else if (GAME.gameState == MAP)
+                GAME.gameState = PLAYING;   // ESC fecha o mapa, como o M
             else if (GAME.gameState == PLAYING)
                 GAME.gameState = PAUSED;
             else if (GAME.gameState == PAUSED)
@@ -4530,8 +4538,138 @@ int main() {
                     WHITE
                 );
             } else if (GAME.gameState == MAP) {
-                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, YELLOW);
-                DrawTextPro(GetFontDefault(), "MAPA", GAME.screen.Center, (Vector2){60, 20}, 0.0f, 40.0f, 5.0f, BLACK);
+                // ---------------- MAPA ----------------
+                // O mundo inteiro (5024x5024) espremido num quadrado na tela.
+                // O jogo fica parado enquanto isto esta aberto: a atualizacao
+                // toda e travada por PLAYING/PLAYER_DYING, e MAP nao e nenhum
+                // dos dois - entao nada anda, nada nasce e nada ataca.
+                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height,
+                    (Color){ 18, 20, 26, 255 });
+
+                DrawText("MAPA",
+                    (int)GAME.screen.Center.x - MeasureText("MAPA", 32) / 2,
+                    42, 32, GOLD);
+
+                // Area quadrada porque o mundo e quadrado: esticar para a tela
+                // inteira deformaria as distancias e o mapa mentiria.
+                const Rectangle mapArea = { 380.0f, 96.0f, 520.0f, 520.0f };
+                const float mapScale = mapArea.width / (float)GAME.world.Width;
+
+                // Converte uma posicao do mundo para o ponto dela no mapa.
+                auto toMap = [&](Vector2 worldPosition) {
+                    return (Vector2){
+                        mapArea.x + worldPosition.x * mapScale,
+                        mapArea.y + worldPosition.y * mapScale
+                    };
+                };
+
+                DrawRectangleRec(mapArea, (Color){ 34, 48, 34, 255 });   // chao
+
+                // ---- TERRENO ----
+                // Só os tiles SOLIDOS sao desenhados: o chao ja e o fundo, e
+                // varrer 24 mil tiles desenhando todos seria desenhar 24 mil
+                // retangulos por frame para pintar de verde o que ja e verde.
+                const float tileOnMap = GAME.TILE * mapScale;
+                const float tileDrawSize = tileOnMap + 1.0f;   // +1 fecha a fresta entre eles
+
+                for (int tileY = 0; tileY < GAME.MAP_H; tileY++) {
+                    for (int tileX = 0; tileX < GAME.MAP_W; tileX++) {
+                        const TileType tile = tileAt(tileX, tileY);
+
+                        if (tile == FLOOR)
+                            continue;
+
+                        DrawRectangle(
+                            (int)(mapArea.x + tileX * tileOnMap),
+                            (int)(mapArea.y + tileY * tileOnMap),
+                            (int)tileDrawSize, (int)tileDrawSize,
+                            tile == WATER ? (Color){ 40, 70, 110, 255 }
+                                          : (Color){ 52, 58, 50, 255 });
+                    }
+                }
+
+                DrawRectangleLinesEx(mapArea, 2.0f, Fade(WHITE, 0.45f));
+
+                // ---- INIMIGOS: pontinhos vermelhos ----
+                // Quem esta morrendo fica de fora: um ponto vermelho em cima de
+                // um corpo mandaria o player atacar um lugar onde nao ha mais
+                // ninguem. O chefe sai maior, que e a informacao que muda o que
+                // se faz com ela.
+                for (const Enemy& enemy : GAME.enemies) {
+                    if (enemy.enemyState == EnemyState::DYING)
+                        continue;
+
+                    const bool boss =
+                        enemy.type == MINOTAUR_1 ||
+                        enemy.type == MINOTAUR_2 ||
+                        enemy.type == MINOTAUR_3;
+
+                    const Vector2 spot = toMap(enemy.body.position);
+
+                    if (boss)
+                        DrawRectangle((int)spot.x - 3, (int)spot.y - 3, 7, 7,
+                            (Color){ 255, 90, 60, 255 });
+                    else
+                        DrawRectangle((int)spot.x - 1, (int)spot.y - 1, 3, 3,
+                            (Color){ 220, 60, 60, 255 });
+                }
+
+                // ---- ORBES DE VIDA: cruzes verdes ----
+                for (const HealthOrb& orb : GAME.run.healthOrbs) {
+                    const Vector2 spot = toMap(orb.position);
+                    const Color healGreen = { 90, 230, 110, 255 };
+
+                    DrawRectangle((int)spot.x - 5, (int)spot.y - 1, 11, 3, healGreen);
+                    DrawRectangle((int)spot.x - 1, (int)spot.y - 5, 3, 11, healGreen);
+                }
+
+                // ---- PLAYER: quadrado azul ----
+                // Desenhado por ULTIMO, para nunca sumir embaixo de um ponto de
+                // inimigo colado nele - que e justamente quando olhar o mapa
+                // mais importa.
+                {
+                    const Vector2 spot = toMap(player.body.position);
+
+                    DrawRectangle((int)spot.x - 5, (int)spot.y - 5, 10, 10,
+                        (Color){ 70, 150, 255, 255 });
+                    DrawRectangleLines((int)spot.x - 5, (int)spot.y - 5, 10, 10, WHITE);
+                }
+
+                // ---- LEGENDA ----
+                struct MapLegend { Color color; const char* label; };
+
+                const MapLegend legend[] = {
+                    { (Color){  70, 150, 255, 255 }, "voce" },
+                    { (Color){ 220,  60,  60, 255 }, "inimigos" },
+                    { (Color){ 255,  90,  60, 255 }, "chefe" },
+                    { (Color){  90, 230, 110, 255 }, "orbe de vida" }
+                };
+                const int legendCount = 4;
+
+                // Centralizada: mede tudo antes de desenhar, senao a fileira
+                // ficaria torta a cada palavra nova na legenda.
+                const int legendGap = 34;
+                int legendWidth = 0;
+
+                for (int i = 0; i < legendCount; i++)
+                    legendWidth += 18 + MeasureText(legend[i].label, 18) +
+                                   (i + 1 < legendCount ? legendGap : 0);
+
+                int legendX = (int)GAME.screen.Center.x - legendWidth / 2;
+                const int legendY = 640;
+
+                for (int i = 0; i < legendCount; i++) {
+                    DrawRectangle(legendX, legendY + 3, 12, 12, legend[i].color);
+                    DrawText(legend[i].label, legendX + 18, legendY, 18,
+                        Fade(WHITE, 0.85f));
+
+                    legendX += 18 + MeasureText(legend[i].label, 18) + legendGap;
+                }
+
+                DrawText("M ou ESC para voltar",
+                    (int)GAME.screen.Center.x -
+                        MeasureText("M ou ESC para voltar", 16) / 2,
+                    682, 16, Fade(WHITE, 0.5f));
             } else {
                 BeginMode2D(camera);
                     DrawTexturePro(
@@ -4798,7 +4936,17 @@ int main() {
                         // da bala - e tambem e por ele que o quadro gira.
                         const float tracerFrameSize =
                             (float)effectsSprites.projectile.height;
-                        const Vector2 tracerAnchor = { 20.0f, 16.0f };
+
+                        // O destino e a ancora crescem JUNTOS pelo mesmo fator.
+                        // Ampliar so o destino faria o risco inchar e sair de
+                        // cima da bala, porque a ancora continuaria medida nos
+                        // pixels da planilha.
+                        const float tracerDrawSize =
+                            tracerFrameSize * projectileDrawScale;
+                        const Vector2 tracerAnchor = {
+                            20.0f * projectileDrawScale,
+                            16.0f * projectileDrawScale
+                        };
 
                         for (const auto& bullet : GAME.projectiles) {
                             // O quadro sai do proprio tempo de voo: a bala ja
@@ -4814,7 +4962,7 @@ int main() {
                                              tracerFrameSize, tracerFrameSize },
                                 (Rectangle){ bullet.body.position.x,
                                              bullet.body.position.y,
-                                             tracerFrameSize, tracerFrameSize },
+                                             tracerDrawSize, tracerDrawSize },
                                 tracerAnchor,
                                 atan2f(bullet.direction.y, bullet.direction.x) * RAD2DEG,
                                 WHITE);
@@ -5193,11 +5341,21 @@ int main() {
                     DrawRectangle(healthBarX + 2, healthBarY + 2,
                         filledHealthWidth, 5, Fade(WHITE, 0.25f));
                 }
+                const Rectangle healthBarArea = {
+                    (float)healthBarX, (float)healthBarY,
+                    (float)healthBarWidth, (float)healthBarHeight
+                };
+
+                const bool healthBarHovered =
+                    GAME.gameState == PLAYING &&
+                    CheckCollisionPointRec(GetMousePosition(), healthBarArea);
+
+                // A borda acende no hover, para o quadrinho nao parecer que saiu
+                // do nada: da para ver que e a barra respondendo ao mouse.
                 DrawRectangleLinesEx(
-                    (Rectangle){ (float)healthBarX, (float)healthBarY,
-                        (float)healthBarWidth, (float)healthBarHeight },
-                    2.0f,
-                    WHITE
+                    healthBarArea,
+                    healthBarHovered ? 3.0f : 2.0f,
+                    healthBarHovered ? GOLD : WHITE
                 );
 
                 DrawTexturePro(
@@ -5219,6 +5377,55 @@ int main() {
                     WHITE
                 );
                 DrawText(TextFormat("%d", GAME.runGold), 48, 53, 22, GOLD);
+
+                // ---- QUADRINHO DA BARRA DE VIDA ----
+                // Mesmo desenho dos nos da arvore de status: caixa preta, borda
+                // branca, saindo de baixo do cursor. A barra mostra a PROPORCAO
+                // de vida; o numero exato so da para saber aqui.
+                //
+                // Desenhado depois do resto do HUD para ficar por cima dele, e
+                // so em PLAYING: na pausa ele apareceria por baixo do menu.
+                if (healthBarHovered) {
+                    const Vector2 cursor = GetMousePosition();
+
+                    const char* healthTitle = "VIDA";
+                    const char* healthValue = TextFormat("%d / %d",
+                        player.healthPoints, player.maxHealthPoints);
+
+                    const int titleSize = 16;
+                    const int valueSize = 22;
+                    const int padding = 10;
+                    const int lineGap = 6;
+
+                    int boxWidth = MeasureText(healthTitle, titleSize);
+                    if (MeasureText(healthValue, valueSize) > boxWidth)
+                        boxWidth = MeasureText(healthValue, valueSize);
+                    boxWidth += padding * 2;
+
+                    const int boxHeight =
+                        padding * 2 + titleSize + valueSize + lineGap;
+
+                    // Sai de baixo do cursor e vira para dentro da tela quando
+                    // nao cabe - a barra fica no canto, entao sem isto o
+                    // quadrinho sairia pela borda.
+                    float boxX = cursor.x + 18.0f;
+                    float boxY = cursor.y + 18.0f;
+
+                    if (boxX + boxWidth > GAME.screen.Width)
+                        boxX = cursor.x - 18.0f - boxWidth;
+                    if (boxY + boxHeight > GAME.screen.Height)
+                        boxY = cursor.y - 18.0f - boxHeight;
+
+                    DrawRectangle((int)boxX, (int)boxY, boxWidth, boxHeight,
+                        Fade(BLACK, 0.9f));
+                    DrawRectangleLines((int)boxX, (int)boxY, boxWidth, boxHeight,
+                        WHITE);
+
+                    DrawText(healthTitle, (int)boxX + padding,
+                        (int)boxY + padding, titleSize, Fade(WHITE, 0.6f));
+                    DrawText(healthValue, (int)boxX + padding,
+                        (int)boxY + padding + titleSize + lineGap, valueSize, WHITE);
+                }
 
                 // ---- NIVEL E BARRA DE XP ----
                 // Atravessa a base da tela de ponta a ponta. O nivel fica na
