@@ -5,6 +5,7 @@
 #include "worldGeneration.h"
 #include "runProgression.h"   // xp, nivel e melhorias da run
 #include "Pathfinding.h"      // A* e linha de visada, para a perseguicao
+#include "powers.h"           // poderes da run: o eixo que fere varios de uma vez
 #include <algorithm>   // sort, para a ordenacao por Y do desenho
 #include <math.h>
 #include <stdio.h>   // sscanf, para ler o settings.txt; remove, para apagar o save
@@ -65,7 +66,9 @@ enum PlayerAnimation { PLAYER_RUN, PLAYER_IDLE, PLAYER_ATTACK, PLAYER_DEAD};
 // LEVEL_UP e a tela das 3 melhorias. Ela NAO esta na cadeia do ESC de
 // proposito: o player e obrigado a escolher uma antes de poder pausar de novo.
 // DIFFICULTY e a tela que abre ao clicar JOGAR, antes da run comecar.
-enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, LEVEL_UP, PLAYER_DYING, GAME_OVER, DIFFICULTY };
+// DIFFICULTY e a tela que abre ao clicar JOGAR; VICTORY e a dos tres chefes
+// mortos, de onde da para voltar ao menu ou seguir jogando.
+enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, LEVEL_UP, PLAYER_DYING, GAME_OVER, DIFFICULTY, VICTORY };
 
 enum EnemyState { ROAMING, SEARCHING, ATTACKING, IDLE, DYING};
 
@@ -205,6 +208,11 @@ struct Enemy {
     // cada regra de movimento, ataque e morte teria de aprender a conviver com
     // ele, e um tranco de 0,26s nao justifica esse preco.
     float hitAnimTimer = 0.0f;
+
+    // Carencia do poder ORBITA neste inimigo. E por inimigo, e nao global:
+    // sem ela um orbe parado em cima de um zumbi o mataria em dois frames, e
+    // com ela global um unico inimigo encostado bloquearia todos os outros.
+    float orbitHitTimer = 0.0f;
 };
 
 // Ouro largado no chao por um inimigo morto. Fica parado ate o player chegar
@@ -307,6 +315,26 @@ struct GameStructure {
     int normalEnemiesKilled = 0;
     int bossesSpawned = 0;
 
+    // Chefes JA MORTOS. Separado do bossesSpawned porque sao perguntas
+    // diferentes: um decide quando nasce o proximo, o outro decide quando a
+    // run foi vencida.
+    int bossesKilled = 0;
+
+    // Fica de pe enquanto houver chefe vivo no mapa. Enquanto isso, matar
+    // inimigo normal nao soma no contador - sem essa trava, o player podia
+    // fugir do minotauro matando zumbi e chegar nas 200 mortes com o primeiro
+    // chefe ainda vivo, juntando dois (ou tres) chefes na tela ao mesmo tempo.
+    bool bossAlive = false;
+
+    // Quantas vezes a run ja foi vencida e continuada, e ha quanto tempo. O
+    // relogio so anda depois da vitoria, e e ele que aperta a corda.
+    int victoryLaps = 0;
+    float victoryElapsed = 0.0f;
+
+    // Poderes desta run: quais o player tem, em que nivel, e os relogios de
+    // cada um.
+    PowerRuntime powers;
+
     // Relogio das levas por tempo: conta para baixo e, ao chegar a zero, solta
     // uma leva e volta a contar pelo intervalo atual (que encurta com a run).
     float spawnTimer = 0.0f;
@@ -387,7 +415,17 @@ struct Players : PlayerRunStats {
     // Invulnerabilidade. Ligada pelo dash E por levar dano; e um conceito
     // separado de proposito, para qualquer coisa futura usar o mesmo timer.
     float invulnerableTimer = 0.0f;
-    float hitInvulnerability = 0.8f;   // tempo imune depois de um golpe
+    // Carencia depois de levar um golpe. Ficou em ZERO de proposito: com os
+    // 0,8s de antes, estar cercado por cinco inimigos custava o mesmo que
+    // estar de frente para um so, e deixar-se cercar virava a jogada certa.
+    // Agora cada golpe que conecta machuca, e sair do meio da horda e o que
+    // mantem vivo. A invulnerabilidade do DASH nao passa por aqui: ela e
+    // marcada direto no invulnerableTimer e continua valendo.
+    float hitInvulnerability = 0.0f;
+
+    // Quanto tempo o player pisca de vermelho ao levar dano. Separado da
+    // carencia justamente porque uma coisa e o aviso e outra e a regra.
+    float hitFlashTime = 0.18f;
 
     // So o VISUAL do dano: diz ao desenho se pisca em vermelho (golpe) ou em
     // branco translucido (dash).
@@ -783,6 +821,24 @@ Enemy createEnemy(EnemyType type) {
     if (enemy.body.speed > enemySpeedCap)
         enemy.body.speed = enemySpeedCap;
 
+    // ---- APERTO DE DEPOIS DA VITORIA ----
+    // Vem por ULTIMO e passa por cima do teto normal de velocidade: ali o teto
+    // garantia que sempre desse para fugir, e aqui perder essa saida e o
+    // objetivo. Mexe em velocidade e dano, nunca em vida.
+    if (GAME.victoryLaps > 0) {
+        const float lateScale = postVictoryScale(GAME.victoryElapsed);
+
+        enemy.body.speed *= lateScale;
+
+        if (enemy.body.speed > postVictorySpeedCap)
+            enemy.body.speed = postVictorySpeedCap;
+
+        enemy.powerPoints = (int)(enemy.powerPoints * lateScale);
+
+        if (enemy.powerPoints < 1)
+            enemy.powerPoints = 1;
+    }
+
     // Inimigo normal nasce mais forte conforme a run avanca. O chefe fica de
     // fora: ele ja nasce grande e em marcos fixos, escalar os dois dobraria a
     // curva. Aplicado AQUI, no nascimento - quem ja esta no mapa nao muda.
@@ -949,10 +1005,29 @@ void damagePlayer(int rawDamage) {
 
     player.healthPoints -= damage;
 
-    // Cercado por tres inimigos voce leva UM golpe e tem tempo de sair,
-    // em vez dos tres quase ao mesmo tempo.
     player.invulnerableTimer = player.hitInvulnerability;
-    player.hitFlashTimer = player.hitInvulnerability;
+    player.hitFlashTimer = player.hitFlashTime;
+}
+
+// Porta unica do dano em inimigo vindo dos PODERES. Tira vida e acende as duas
+// reacoes (o pisca vermelho de quem nao tem planilha de dano e a planilha de
+// quem tem). A morte em si nao e tratada aqui de proposito: quem cuida disso e
+// o laco de limpeza, que ja sabe contar morte, largar ouro e xp e disparar o
+// estilhaco - um caminho so para morrer, venha o golpe de onde vier.
+void damageEnemyFromPower(Enemy& enemy, int damage) {
+    if (damage < 1)
+        damage = 1;
+
+    enemy.healthPoints -= damage;
+    enemy.hitFlashTimer = enemyHitFlashTime;
+    enemy.hitAnimTimer = enemyHitAnimTime;
+}
+
+// Dano de poder a partir de uma fatia do ataque do player. Piso de 1 para que
+// nenhum poder chegue a causar zero, por menor que seja a fatia.
+int powerDamage(float scale) {
+    const int damage = (int)(player.attackPower * scale);
+    return damage < 1 ? 1 : damage;
 }
 
 void spawnEnemy(vector<Enemy>& enemies, EnemyType type) {
@@ -1870,6 +1945,13 @@ int main() {
     float gameOverFadeTimer = 0.0f;
     const Rectangle gameOverWindow = { 440.0f, 230.0f, 400.0f, 260.0f };
     const Rectangle gameOverMenuButton = { 490.0f, 390.0f, 300.0f, 55.0f };
+
+    // ---- TELA DE VITORIA ----
+    // Dois botoes lado a lado: um fecha a run, o outro segue jogando com os
+    // inimigos apertando sozinhos dali em diante.
+    const Rectangle victoryWindow = { 300.0f, 150.0f, 680.0f, 420.0f };
+    const Rectangle victoryContinueButton = { 340.0f, 470.0f, 290.0f, 56.0f };
+    const Rectangle victoryMenuButton = { 650.0f, 470.0f, 290.0f, 56.0f };
     // Os cinco botoes do menu, empilhados a partir de um ponto so: mexendo no
     // menuButtonTop ou no menuButtonStep a pilha inteira se reajusta.
     const float menuButtonTop = GAME.screen.Center.y - 90.0f;
@@ -2099,8 +2181,38 @@ int main() {
     // Sorteia 3 melhorias DISTINTAS entre as disponiveis e abre a tela. Nao
     // mexe no worldTimeScale: o congelamento vem do proprio gameState, que e
     // como a pausa ja funciona.
+    // A tela e de PODER de powerLevelInterval em powerLevelInterval niveis, e
+    // de status no resto. Fica fora da lambda porque o desenho e o clique
+    // tambem precisam saber de que tipo e a tela aberta.
+    bool levelUpIsPower = false;
+
     auto openLevelUpScreen = [&]() {
-        rollUpgradeChoices(GAME.run, player, gen);
+        // Qual nivel esta tela esta pagando. Com dois niveis na fila, a
+        // primeira tela e do nivel mais baixo - usar o run.level direto faria
+        // as duas telas acharem que sao do nivel final.
+        const int screenLevel = GAME.run.level - GAME.run.pendingLevelUps + 1;
+
+        levelUpIsPower = (powerLevelInterval > 0) &&
+                         (screenLevel % powerLevelInterval == 0);
+
+        if (levelUpIsPower) {
+            // A semente vem do estado da run, entao duas telas seguidas nao
+            // sorteiam a mesma coisa.
+            unsigned int seed = (unsigned int)(
+                GAME.run.level * 7919u + GAME.normalEnemiesKilled * 104729u +
+                (unsigned int)(GAME.run.elapsed * 1000.0f) + 1u);
+
+            if (rollPowerChoices(GAME.powers, GAME.run.choices, seed) == 0) {
+                // Slots cheios e tudo no maximo: nao ha poder a oferecer, e a
+                // tela volta a ser de status em vez de abrir vazia.
+                levelUpIsPower = false;
+            }
+        }
+
+        if (!levelUpIsPower)
+            rollUpgradeChoices(GAME.run, player, gen);
+
+        GAME.run.selected = -1;
         GAME.gameState = LEVEL_UP;
     };
 
@@ -2341,6 +2453,105 @@ int main() {
             playerTint
         );
 
+        // ---------------- DESENHO DOS PODERES ----------------
+        // Tudo aqui e desenhado com formas, nao com sprite: ainda nao ha arte
+        // para os poderes, e um circulo bem colocado comunica o alcance melhor
+        // que um placeholder quadrado. Trocar por planilha depois e mexer so
+        // neste bloco.
+        {
+            const PowerRuntime& powers = GAME.powers;
+            const Vector2 center = {
+                player.body.position.x,
+                player.body.position.y + 12.0f   // na altura do corpo, nao da cabeca
+            };
+
+            // ---- AURA ----
+            if (powers.level[POWER_AURA] > 0) {
+                const float radius = auraRadius[powers.level[POWER_AURA] - 1];
+
+                // O circulo fica sempre visivel (e o alcance, e o player precisa
+                // saber onde ele termina) e pulsa no tique.
+                const float pulse = powers.auraFlash > 0.0f ? 0.30f : 0.12f;
+
+                DrawCircleV(center, radius, Fade((Color){ 120, 90, 255, 255 }, pulse * 0.35f));
+                DrawCircleLinesV(center, radius, Fade((Color){ 170, 140, 255, 255 }, 0.5f + pulse));
+            }
+
+            // ---- ORBITA ----
+            if (powers.level[POWER_ORBIT] > 0) {
+                const int level = powers.level[POWER_ORBIT];
+                const int orbs = orbitOrbCount[level - 1];
+                const float radius = orbitRadius[level - 1];
+
+                for (int orb = 0; orb < orbs; orb++) {
+                    const float angle = powers.orbitAngle + (2.0f * PI * orb) / orbs;
+                    const Vector2 spot = {
+                        center.x + cosf(angle) * radius,
+                        center.y + sinf(angle) * radius
+                    };
+
+                    DrawCircleV(spot, orbitOrbSize, (Color){ 255, 200, 90, 255 });
+                    DrawCircleV(spot, orbitOrbSize * 0.5f, WHITE);
+                }
+            }
+
+            // ---- CHICOTE ----
+            if (powers.whipFlash > 0.0f && powers.level[POWER_WHIP] > 0) {
+                const float length = whipLength[powers.level[POWER_WHIP] - 1];
+                const float fade = powers.whipFlash / whipFlashTime;
+
+                for (int side = 0; side < 2; side++) {
+                    const float startX = side == 0 ? center.x : center.x - length;
+
+                    DrawRectangleRec(
+                        (Rectangle){ startX, center.y - whipHeight / 2.0f,
+                                     length, whipHeight },
+                        Fade((Color){ 255, 240, 180, 255 }, 0.45f * fade));
+                }
+            }
+
+            // ---- SOPRO DE DRAGAO ----
+            if (powers.dragonFlash > 0.0f && powers.level[POWER_DRAGON_BREATH] > 0) {
+                const float range = dragonRange[powers.level[POWER_DRAGON_BREATH] - 1];
+                const float fade = powers.dragonFlash / dragonFlashTime;
+
+                // DrawCircleSector mede o angulo em graus a partir do eixo x,
+                // que e a mesma referencia do atan2 usado para mirar.
+                const float middle =
+                    atan2f(powers.dragonDirection.y, powers.dragonDirection.x) * RAD2DEG;
+
+                DrawCircleSector(center, range,
+                    middle - dragonHalfAngle, middle + dragonHalfAngle, 24,
+                    Fade((Color){ 255, 140, 40, 255 }, 0.45f * fade));
+            }
+
+            // ---- ESTILHACO ----
+            if (powers.shrapnelFlash > 0.0f) {
+                const float fade = powers.shrapnelFlash / shrapnelFlashTime;
+
+                // Cresce enquanto some: um estouro que se abre le melhor que um
+                // circulo fixo piscando.
+                const float radius = powers.shrapnelRadiusDrawn * (1.3f - 0.3f * fade);
+
+                DrawCircleV(powers.shrapnelAt, radius,
+                    Fade((Color){ 255, 120, 60, 255 }, 0.35f * fade));
+                DrawCircleLinesV(powers.shrapnelAt, radius,
+                    Fade((Color){ 255, 200, 120, 255 }, fade));
+            }
+
+            // ---- RELAMPAGO ----
+            if (powers.lightningFlash > 0.0f) {
+                const float fade = powers.lightningFlash / lightningFlashTime;
+
+                DrawLineEx(powers.lightningFrom, powers.lightningTo, 5.0f,
+                    Fade((Color){ 180, 220, 255, 255 }, fade));
+                DrawLineEx(powers.lightningFrom, powers.lightningTo, 2.0f,
+                    Fade(WHITE, fade));
+                DrawCircleV(powers.lightningTo, 16.0f * fade,
+                    Fade((Color){ 200, 230, 255, 255 }, 0.6f * fade));
+            }
+        }
+
         // Brilho de level up, por cima do player. Os 32px da planilha sao
         // ampliados ao tamanho do sprite do player, senao o efeito ficaria
         // perdido no meio dele.
@@ -2402,6 +2613,11 @@ int main() {
         GAME.runGold = 0;
         GAME.normalEnemiesKilled = 0;
         GAME.bossesSpawned = 0;
+        GAME.bossesKilled = 0;
+        GAME.bossAlive = false;
+        GAME.victoryLaps = 0;
+        GAME.victoryElapsed = 0.0f;
+        GAME.powers.reset();   // nenhum poder atravessa de uma run para a outra
 
         // Primeira leva so depois do intervalo cheio: a run comeca com os
         // inimigos iniciais e da um respiro antes da horda engrossar.
@@ -2820,6 +3036,11 @@ int main() {
         if (GAME.gameState == PLAYING)
             GAME.run.elapsed += GetFrameTime();
 
+        // Relogio de depois da vitoria: so comeca a andar quando o player
+        // escolhe continuar, e e ele que faz a escalada apertar.
+        if (GAME.gameState == PLAYING && GAME.victoryLaps > 0)
+            GAME.victoryElapsed += GetFrameTime();
+
         // ---------------- LEVAS POR TEMPO ----------------
         // De onde vem a escalada da run: as levas chegam cada vez mais seguidas
         // e com mais inimigos. So em PLAYING, pelo mesmo motivo do relogio -
@@ -3150,17 +3371,22 @@ int main() {
             // antes de escolher leria levelUpChoices[-1].
             if (GAME.run.selected >= 0 &&
                 CheckCollisionPointRec(cardCursor, levelUpConfirmButton)) {
-                const int chosenUpgrade = GAME.run.choices[GAME.run.selected];
+                const int chosenCard = GAME.run.choices[GAME.run.selected];
 
-                applyUpgrade(chosenUpgrade, player, GAME.run);
+                if (levelUpIsPower) {
+                    applyPower(chosenCard, GAME.powers);
+                } else {
+                    applyUpgrade(chosenCard, player, GAME.run);
 
-                // CURATIVO e cura pontual, entao acende o brilho igual ao orbe.
-                // O applyUpgrade e quem soma a vida (ele respeita o teto), e
-                // aqui so liga o efeito - chamar o healPlayer curaria de novo.
-                if (chosenUpgrade == UP_HEAL) {
-                    player.healEffectPlaying = true;
-                    player.healEffectFrame = 0;
-                    player.healEffectTimer = 0.0f;
+                    // CURATIVO e cura pontual, entao acende o brilho igual ao
+                    // orbe. O applyUpgrade e quem soma a vida (ele respeita o
+                    // teto), e aqui so liga o efeito - chamar o healPlayer
+                    // curaria de novo.
+                    if (chosenCard == UP_HEAL) {
+                        player.healEffectPlaying = true;
+                        player.healEffectFrame = 0;
+                        player.healEffectTimer = 0.0f;
+                    }
                 }
 
                 // O applyUpgrade mexe no stats.speed; quem anda e o corpo,
@@ -3517,6 +3743,29 @@ int main() {
             }
         }
 
+        if (GAME.gameState == VICTORY) {
+            GAME.worldTimeScale = 0.0f;   // mundo parado por baixo da tela
+
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                const Vector2 victoryClick = GetMousePosition();
+
+                if (CheckCollisionPointRec(victoryClick, victoryContinueButton)) {
+                    // Segue a mesma run. O victoryLaps ligado e o que impede a
+                    // tela de abrir de novo no proximo frame, e tambem e o que
+                    // liga a escalada de depois da vitoria.
+                    GAME.victoryLaps++;
+                    GAME.victoryElapsed = 0.0f;
+                    GAME.worldTimeScale = 1.0f;
+                    GAME.gameState = PLAYING;
+                } else if (CheckCollisionPointRec(victoryClick, victoryMenuButton)) {
+                    StopMusicStream(gameMusic);
+                    PlayMusicStream(menuMusic);
+                    GAME.worldTimeScale = 1.0f;
+                    GAME.gameState = MENU;
+                }
+            }
+        }
+
         Vector2 mouseScreen = GetMousePosition();
         Vector2 mouseWorld = GetScreenToWorld2D(mouseScreen, camera);
 
@@ -3755,8 +4004,43 @@ int main() {
                         enemy.type == MINOTAUR_2 ||
                         enemy.type == MINOTAUR_3;
 
-                    if (!killedBoss)
+                    if (killedBoss) {
+                        GAME.bossesKilled++;
+                    } else {
                         normalEnemiesKilledThisFrame++;
+                    }
+
+                    // ---- ESTILHACO ----
+                    // Dispara na morte, e por isso mora aqui e nao no laco dos
+                    // poderes: o unico instante em que ele existe e este.
+                    //
+                    // Os vizinhos feridos podem morrer com o estouro, mas o
+                    // laco principal e que vai perceber isso no proximo frame -
+                    // entao nao ha cadeia infinita, e cada morte da no maximo
+                    // um estouro.
+                    const int shrapnelLevel = GAME.powers.level[POWER_SHRAPNEL];
+
+                    if (shrapnelLevel > 0) {
+                        const float radius = shrapnelRadius[shrapnelLevel - 1];
+                        const int damage =
+                            powerDamage(shrapnelDamageScale[shrapnelLevel - 1]);
+
+                        for (Enemy& neighbour : GAME.enemies) {
+                            if (neighbour.enemyState == EnemyState::DYING)
+                                continue;
+
+                            if (neighbour.id == enemy.id)
+                                continue;   // o proprio morto nao se fere
+
+                            if (Vector2Distance(neighbour.body.position,
+                                                enemy.body.position) <= radius)
+                                damageEnemyFromPower(neighbour, damage);
+                        }
+
+                        GAME.powers.shrapnelAt = enemy.body.position;
+                        GAME.powers.shrapnelRadiusDrawn = radius;
+                        GAME.powers.shrapnelFlash = shrapnelFlashTime;
+                    }
 
                     // So o PRIMEIRO minotauro larga o machado. Antes era um
                     // "else" solto, que pegava tudo que nao fosse zumbi - e com
@@ -3843,7 +4127,36 @@ int main() {
                 }
             }
 
+            // Ha chefe vivo no mapa? Refeito a cada frame, depois da limpeza
+            // (que ja tirou do vetor quem terminou de morrer).
+            GAME.bossAlive = false;
+
+            for (const Enemy& enemy : GAME.enemies) {
+                const bool boss =
+                    enemy.type == MINOTAUR_1 ||
+                    enemy.type == MINOTAUR_2 ||
+                    enemy.type == MINOTAUR_3;
+
+                if (boss && enemy.enemyState != EnemyState::DYING) {
+                    GAME.bossAlive = true;
+                    break;
+                }
+            }
+
             for (int i = 0; i < normalEnemiesKilledThisFrame; i++) {
+                // ---- CONTADOR CONGELADO COM CHEFE VIVO ----
+                // Com chefe na tela, matar inimigo normal nao soma. Sem isto o
+                // player podia fugir do minotauro, matar cem zumbis e estourar
+                // o gatilho do proximo chefe - juntando dois (ou tres) de uma
+                // vez na tela.
+                //
+                // O respawn continua acontecendo: so a CONTAGEM para, e nao a
+                // reposicao, senao fugir do chefe esvaziaria o mapa.
+                if (GAME.bossAlive) {
+                    spawnNormalEnemies(GAME.enemies, enemiesPerKill);
+                    continue;
+                }
+
                 GAME.normalEnemiesKilled++;
 
                 if (GAME.bossesSpawned < 3 &&
@@ -3851,12 +4164,26 @@ int main() {
                     EnemyType bossType = (EnemyType)(MINOTAUR_1 + GAME.bossesSpawned);
                     spawnEnemy(GAME.enemies, bossType);
                     GAME.bossesSpawned++;
+
+                    // Ja marca aqui: o chefe nasceu neste instante e as mortes
+                    // do mesmo frame nao podem continuar contando.
+                    GAME.bossAlive = true;
                 } else {
                     // Reposicao do que morreu. A escalada da run nao mora mais
                     // aqui: ela esta nas levas por tempo, que vem cada vez mais
                     // seguidas e maiores. Aqui so repoe o que saiu.
                     spawnNormalEnemies(GAME.enemies, enemiesPerKill);
                 }
+            }
+
+            // ---------------- VITORIA ----------------
+            // Os tres minotauros mortos fecham a run. So dispara uma vez por
+            // volta: o victoryLaps sobe junto, e quem continuar nao cai aqui de
+            // novo no frame seguinte.
+            if (GAME.bossesKilled >= 3 && GAME.gameState == PLAYING &&
+                GAME.victoryLaps == 0) {
+                GAME.gameState = VICTORY;
+                saveGame();
             }
 
             // ---------------- OURO NO CHAO ----------------
@@ -3971,6 +4298,226 @@ int main() {
                         uniform_real_distribution<float> ranDelay(
                             healthOrbSpawnMin, healthOrbSpawnMax);
                         GAME.run.healthOrbTimer = ranDelay(gen);
+                    }
+                }
+
+                // ---------------- PODERES ----------------
+                // Tudo que fere varios inimigos de uma vez mora aqui. O
+                // ESTILHACO e a excecao: ele dispara na morte, entao esta no
+                // laco de limpeza.
+                //
+                // Nenhum poder mata ninguem por conta propria: todos so tiram
+                // vida, e quem percebe a morte e o laco de limpeza, mais
+                // adiante. Um caminho so para morrer significa que ouro, xp,
+                // contagem e estilhaco funcionam igual venha o golpe de onde
+                // vier.
+                if (GAME.gameState == PLAYING) {
+                    PowerRuntime& powers = GAME.powers;
+                    const float delta = getWorldDeltaTime();
+
+                    // Os relogios do que ja foi disparado correm sempre, mesmo
+                    // sem o poder: assim o ultimo efeito na tela termina de
+                    // desenhar em vez de ficar congelado.
+                    powers.auraFlash      = fmaxf(0.0f, powers.auraFlash - delta);
+                    powers.lightningFlash = fmaxf(0.0f, powers.lightningFlash - delta);
+                    powers.shrapnelFlash  = fmaxf(0.0f, powers.shrapnelFlash - delta);
+                    powers.dragonFlash    = fmaxf(0.0f, powers.dragonFlash - delta);
+                    powers.whipFlash      = fmaxf(0.0f, powers.whipFlash - delta);
+
+                    for (Enemy& enemy : GAME.enemies)
+                        enemy.orbitHitTimer = fmaxf(0.0f, enemy.orbitHitTimer - delta);
+
+                    // ---- ORBITA ----
+                    const int orbitLevel = powers.level[POWER_ORBIT];
+
+                    if (orbitLevel > 0) {
+                        powers.orbitAngle += orbitSpeed[orbitLevel - 1] * delta;
+
+                        const int orbs = orbitOrbCount[orbitLevel - 1];
+                        const float radius = orbitRadius[orbitLevel - 1];
+                        const int damage = powerDamage(orbitDamageScale[orbitLevel - 1]);
+
+                        for (int orb = 0; orb < orbs; orb++) {
+                            const float angle =
+                                powers.orbitAngle + (2.0f * PI * orb) / orbs;
+
+                            const Vector2 orbPosition = {
+                                playerCenter.x + cosf(angle) * radius,
+                                playerCenter.y + sinf(angle) * radius
+                            };
+
+                            for (Enemy& enemy : GAME.enemies) {
+                                if (enemy.enemyState == EnemyState::DYING)
+                                    continue;
+
+                                if (enemy.orbitHitTimer > 0.0f)
+                                    continue;
+
+                                if (Vector2Distance(orbPosition, enemy.body.position) <=
+                                    orbitOrbSize + 16.0f) {
+                                    damageEnemyFromPower(enemy, damage);
+                                    enemy.orbitHitTimer = orbitHitCooldown;
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- AURA ----
+                    const int auraLevel = powers.level[POWER_AURA];
+
+                    if (auraLevel > 0) {
+                        powers.auraTimer -= delta;
+
+                        if (powers.auraTimer <= 0.0f) {
+                            powers.auraTimer = auraTickTime[auraLevel - 1];
+                            powers.auraFlash = auraTickTime[auraLevel - 1] * 0.5f;
+
+                            const float radius = auraRadius[auraLevel - 1];
+                            const int damage = powerDamage(auraDamageScale[auraLevel - 1]);
+
+                            for (Enemy& enemy : GAME.enemies) {
+                                if (enemy.enemyState == EnemyState::DYING)
+                                    continue;
+
+                                if (Vector2Distance(playerCenter, enemy.body.position) <= radius)
+                                    damageEnemyFromPower(enemy, damage);
+                            }
+                        }
+                    }
+
+                    // ---- RELAMPAGO ----
+                    const int lightningLevel = powers.level[POWER_LIGHTNING];
+
+                    if (lightningLevel > 0) {
+                        powers.lightningTimer -= delta;
+
+                        if (powers.lightningTimer <= 0.0f) {
+                            powers.lightningTimer = lightningInterval[lightningLevel - 1];
+
+                            const int damage =
+                                powerDamage(lightningDamageScale[lightningLevel - 1]);
+                            const int strikes = lightningTargets[lightningLevel - 1];
+
+                            // Sorteia entre os que estao no alcance, em vez de
+                            // pegar sempre o mais perto: do contrario o raio
+                            // viraria um segundo tiro, mirando sempre o mesmo.
+                            int candidates[256];
+                            int candidateCount = 0;
+
+                            for (int e = 0; e < (int)GAME.enemies.size() &&
+                                            candidateCount < 256; e++) {
+                                const Enemy& enemy = GAME.enemies[e];
+
+                                if (enemy.enemyState == EnemyState::DYING)
+                                    continue;
+
+                                if (Vector2Distance(playerCenter, enemy.body.position) <=
+                                    lightningRange)
+                                    candidates[candidateCount++] = e;
+                            }
+
+                            for (int strike = 0; strike < strikes && candidateCount > 0; strike++) {
+                                uniform_int_distribution<int> ranTarget(0, candidateCount - 1);
+                                const int picked = ranTarget(gen);
+
+                                Enemy& target = GAME.enemies[candidates[picked]];
+                                damageEnemyFromPower(target, damage);
+
+                                powers.lightningFrom = {
+                                    target.body.position.x,
+                                    target.body.position.y - 220.0f
+                                };
+                                powers.lightningTo = target.body.position;
+                                powers.lightningFlash = lightningFlashTime;
+
+                                candidates[picked] = candidates[--candidateCount];
+                            }
+                        }
+                    }
+
+                    // ---- SOPRO DE DRAGAO ----
+                    const int dragonLevel = powers.level[POWER_DRAGON_BREATH];
+
+                    if (dragonLevel > 0) {
+                        powers.dragonTimer -= delta;
+
+                        if (powers.dragonTimer <= 0.0f) {
+                            powers.dragonTimer = dragonInterval[dragonLevel - 1];
+                            powers.dragonFlash = dragonFlashTime;
+
+                            // Direcao do mouse no mundo: e o unico poder que o
+                            // player aponta.
+                            const Vector2 aim = GetScreenToWorld2D(GetMousePosition(), camera);
+                            Vector2 direction = Vector2Subtract(aim, playerCenter);
+
+                            if (Vector2Length(direction) < 0.001f)
+                                direction = { 1.0f, 0.0f };
+
+                            direction = Vector2Normalize(direction);
+                            powers.dragonDirection = direction;
+
+                            const float range = dragonRange[dragonLevel - 1];
+                            const int damage = powerDamage(dragonDamageScale[dragonLevel - 1]);
+                            const float cosLimit = cosf(dragonHalfAngle * DEG2RAD);
+
+                            for (Enemy& enemy : GAME.enemies) {
+                                if (enemy.enemyState == EnemyState::DYING)
+                                    continue;
+
+                                const Vector2 toEnemy =
+                                    Vector2Subtract(enemy.body.position, playerCenter);
+                                const float distance = Vector2Length(toEnemy);
+
+                                if (distance > range || distance < 0.001f)
+                                    continue;
+
+                                // Dentro do cone: o produto escalar entre a
+                                // direcao do sopro e a direcao do inimigo da o
+                                // cosseno do angulo entre os dois. Comparar
+                                // cossenos evita um acos por inimigo.
+                                const Vector2 toEnemyNormalized =
+                                    Vector2Scale(toEnemy, 1.0f / distance);
+
+                                if (Vector2DotProduct(direction, toEnemyNormalized) >= cosLimit)
+                                    damageEnemyFromPower(enemy, damage);
+                            }
+                        }
+                    }
+
+                    // ---- CHICOTE ----
+                    const int whipLevel = powers.level[POWER_WHIP];
+
+                    if (whipLevel > 0) {
+                        powers.whipTimer -= delta;
+
+                        if (powers.whipTimer <= 0.0f) {
+                            powers.whipTimer = whipInterval[whipLevel - 1];
+                            powers.whipFlash = whipFlashTime;
+
+                            const float length = whipLength[whipLevel - 1];
+                            const int damage = powerDamage(whipDamageScale[whipLevel - 1]);
+
+                            // Bate dos dois lados ao mesmo tempo: dois
+                            // retangulos deitados, um para cada lado.
+                            const Rectangle lashes[2] = {
+                                { playerCenter.x, playerCenter.y - whipHeight / 2.0f,
+                                  length, whipHeight },
+                                { playerCenter.x - length, playerCenter.y - whipHeight / 2.0f,
+                                  length, whipHeight }
+                            };
+
+                            for (Enemy& enemy : GAME.enemies) {
+                                if (enemy.enemyState == EnemyState::DYING)
+                                    continue;
+
+                                const Rectangle hitbox =
+                                    getHitbox(enemy.body.position, enemy.body.collider);
+
+                                if (CheckCollisionRecs(lashes[0], hitbox) ||
+                                    CheckCollisionRecs(lashes[1], hitbox))
+                                    damageEnemyFromPower(enemy, damage);
+                            }
+                        }
                     }
                 }
 
@@ -4731,6 +5278,22 @@ int main() {
                                 alpha = visibleBlink ? 1.0f : 0.35f;
                             }
 
+                            // Halo amarelo por tras do orbe. O sprite e verde
+                            // e pequeno, e no meio do mato verde ele some: o
+                            // halo e o que faz ele saltar aos olhos de longe.
+                            // Pulsa devagar, no mesmo relogio do balancinho,
+                            // entao tambem chama atencao parado.
+                            const float halo =
+                                healthOrbHaloRadius +
+                                sinf(orb.bobTimer * 3.0f) * healthOrbHaloPulse;
+
+                            DrawCircleV((Vector2){ orb.position.x, orb.position.y + bob },
+                                halo, Fade(GOLD, 0.16f * alpha));
+                            DrawCircleV((Vector2){ orb.position.x, orb.position.y + bob },
+                                halo * 0.68f, Fade(GOLD, 0.22f * alpha));
+                            DrawCircleLinesV((Vector2){ orb.position.x, orb.position.y + bob },
+                                halo, Fade(GOLD, 0.75f * alpha));
+
                             DrawTexturePro(
                                 effectsSprites.healOrb,
                                 (Rectangle){ orb.frame * healOrbFrameSize, 0.0f,
@@ -5172,10 +5735,23 @@ int main() {
                     (int)GAME.screen.Center.x - MeasureText(levelText, 54) / 2,
                     90, 54, SKYBLUE);
 
-                const char* subtitle = "ESCOLHA UMA MELHORIA";
+                // A tela de poder se anuncia: ela e rara (de cinco em cinco
+                // niveis) e as cartas nela valem um slot, entao nao pode
+                // parecer com a de status.
+                const char* subtitle = levelUpIsPower ? "ESCOLHA UM PODER"
+                                                      : "ESCOLHA UMA MELHORIA";
                 DrawText(subtitle,
                     (int)GAME.screen.Center.x - MeasureText(subtitle, 24) / 2,
-                    160, 24, WHITE);
+                    160, 24, levelUpIsPower ? (Color){ 190, 130, 255, 255 } : WHITE);
+
+                if (levelUpIsPower) {
+                    const char* slotsText = TextFormat("SLOTS DE PODER: %d / %d",
+                        GAME.powers.usedSlots(), powerSlotCount);
+
+                    DrawText(slotsText,
+                        (int)GAME.screen.Center.x - MeasureText(slotsText, 16) / 2,
+                        190, 16, Fade(WHITE, 0.65f));
+                }
 
                 const Vector2 cardCursor = GetMousePosition();
 
@@ -5198,14 +5774,20 @@ int main() {
                         cardSelected ? 5.0f : (cardHovered ? 3.0f : 2.0f),
                         cardSelected ? GOLD : (cardHovered ? SKYBLUE : WHITE));
 
-                    const char* name = UPGRADES[choice].name;
+                    // Nome e descricao vem de tabelas diferentes conforme o
+                    // tipo da tela, mas tudo abaixo daqui desenha igual.
+                    const char* name = levelUpIsPower ? POWERS[choice].name
+                                                      : UPGRADES[choice].name;
                     DrawText(name,
                         (int)(card.x + card.width / 2.0f) - MeasureText(name, 26) / 2,
-                        (int)card.y + 40, 26, GOLD);
+                        (int)card.y + 40, 26,
+                        levelUpIsPower ? (Color){ 200, 150, 255, 255 } : GOLD);
 
                     // A descricao e quebrada em duas linhas no espaco: carta de
                     // 300px nao cabe as frases maiores numa linha so.
-                    const char* description = UPGRADES[choice].description;
+                    const char* description = levelUpIsPower
+                        ? POWERS[choice].description
+                        : UPGRADES[choice].description;
                     int breakAt = -1;
 
                     if (MeasureText(description, 18) > (int)card.width - 30) {
@@ -5242,8 +5824,13 @@ int main() {
                     // uma sai da mesma tabela que define o efeito dela.
                     char status[64] = { 0 };
 
-                    if (upgradeStatusLine(choice, player, GAME.run,
-                                          status, (int)sizeof(status))) {
+                    const bool hasStatus = levelUpIsPower
+                        ? powerStatusLine(choice, GAME.powers,
+                                          status, (int)sizeof(status))
+                        : upgradeStatusLine(choice, player, GAME.run,
+                                            status, (int)sizeof(status));
+
+                    if (hasStatus) {
                         // Cai para 14 se nao couber: os textos foram escritos
                         // para caber em 16, mas um numero grande (+144% de
                         // alcance) pode estourar, e cortar seria pior.
@@ -5316,6 +5903,78 @@ int main() {
                     (int)(gameOverMenuButton.x + gameOverMenuButton.width / 2.0f) -
                         MeasureText("VOLTAR AO MENU", 20) / 2,
                     (int)gameOverMenuButton.y + 17, 20, Fade(WHITE, fade));
+            }
+            if (GAME.gameState == VICTORY) {
+                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height,
+                    Fade(BLACK, 0.75f));
+
+                DrawRectangleRec(victoryWindow, Fade((Color){ 24, 28, 38, 255 }, 0.95f));
+                DrawRectangleLinesEx(victoryWindow, 3.0f, GOLD);
+
+                DrawText("VITORIA",
+                    (int)GAME.screen.Center.x - MeasureText("VITORIA", 54) / 2,
+                    185, 54, GOLD);
+
+                const char* victorySubtitle = "os tres minotauros cairam";
+                DrawText(victorySubtitle,
+                    (int)GAME.screen.Center.x - MeasureText(victorySubtitle, 18) / 2,
+                    250, 18, Fade(WHITE, 0.7f));
+
+                // Resumo da run. Linha a linha, com o rotulo a esquerda e o
+                // numero a direita, para a coluna de numeros ficar alinhada.
+                const int minutes = (int)(GAME.run.elapsed / 60.0f);
+                const int seconds = (int)GAME.run.elapsed % 60;
+
+                struct VictoryLine { const char* label; const char* value; };
+
+                const VictoryLine summary[] = {
+                    { "tempo",            TextFormat("%d:%02d", minutes, seconds) },
+                    { "nivel alcancado",  TextFormat("%d", GAME.run.level) },
+                    { "inimigos mortos",  TextFormat("%d", GAME.normalEnemiesKilled) },
+                    { "ouro da run",      TextFormat("%d", GAME.runGold) },
+                    { "poderes",          TextFormat("%d / %d",
+                                              GAME.powers.usedSlots(), powerSlotCount) }
+                };
+
+                int summaryY = 296;
+
+                for (int i = 0; i < 5; i++) {
+                    DrawText(summary[i].label, 380, summaryY, 20, Fade(WHITE, 0.75f));
+                    DrawText(summary[i].value,
+                        900 - MeasureText(summary[i].value, 20), summaryY, 20, WHITE);
+                    summaryY += 30;
+                }
+
+                const Vector2 victoryCursor = GetMousePosition();
+
+                const bool continueHovered =
+                    CheckCollisionPointRec(victoryCursor, victoryContinueButton);
+                DrawRectangleRec(victoryContinueButton,
+                    continueHovered ? (Color){ 30, 120, 60, 255 }
+                                    : (Color){ 20, 80, 45, 255 });
+                DrawRectangleLinesEx(victoryContinueButton, 2.0f, WHITE);
+                DrawText("CONTINUAR",
+                    (int)(victoryContinueButton.x + victoryContinueButton.width / 2.0f) -
+                        MeasureText("CONTINUAR", 20) / 2,
+                    (int)victoryContinueButton.y + 12, 20, WHITE);
+                DrawText("os inimigos nao param de piorar",
+                    (int)(victoryContinueButton.x + victoryContinueButton.width / 2.0f) -
+                        MeasureText("os inimigos nao param de piorar", 12) / 2,
+                    (int)victoryContinueButton.y + 36, 12, Fade(WHITE, 0.65f));
+
+                const bool victoryMenuHovered =
+                    CheckCollisionPointRec(victoryCursor, victoryMenuButton);
+                DrawRectangleRec(victoryMenuButton,
+                    victoryMenuHovered ? BLUE : DARKBLUE);
+                DrawRectangleLinesEx(victoryMenuButton, 2.0f, WHITE);
+                DrawText("VOLTAR AO MENU",
+                    (int)(victoryMenuButton.x + victoryMenuButton.width / 2.0f) -
+                        MeasureText("VOLTAR AO MENU", 20) / 2,
+                    (int)victoryMenuButton.y + 12, 20, WHITE);
+                DrawText("o ouro ja esta salvo",
+                    (int)(victoryMenuButton.x + victoryMenuButton.width / 2.0f) -
+                        MeasureText("o ouro ja esta salvo", 12) / 2,
+                    (int)victoryMenuButton.y + 36, 12, Fade(WHITE, 0.65f));
             }
             if (GAME.gameState == MENU || GAME.gameState == STATUS_TREE)
                 DrawText(TextFormat("GOLD: %d", GAME.gold), GAME.screen.Width - 180, 20, 24, GOLD);

@@ -116,6 +116,16 @@ float enemyStatScale(int enemiesKilled, float runSeconds) {
     return 1.0f + (enemyScaleMax - 1.0f) * progress;
 }
 
+float postVictoryScale(float secondsSinceVictory) {
+    if (secondsSinceVictory <= 0.0f || postVictoryStep <= 0.0f)
+        return 1.0f;
+
+    const float steps = secondsSinceVictory / postVictoryStep;
+    const float scale = powf(postVictoryGrowth, steps);
+
+    return scale > postVictoryMaxScale ? postVictoryMaxScale : scale;
+}
+
 float enemySpawnInterval(int enemiesKilled, float runSeconds) {
     const float progress = runProgressFraction(enemiesKilled, runSeconds);
 

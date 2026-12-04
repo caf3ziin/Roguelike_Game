@@ -213,8 +213,12 @@ inline constexpr float dashCooldownFloor = 1.2f;
 // Curva de nivel: o xp pedido cresce ~28% a cada nivel. Com o zumbi valendo de
 // 3 a 6, o nivel 2 sai com ~5 zumbis e o 10 com ~213 acumulados - rapido no
 // comeco da run e cada vez mais espacado.
-inline constexpr float xpBaseRequirement   = 25.0f;
-inline constexpr float xpRequirementGrowth = 1.28f;
+// Foi afrouxada quando os poderes entraram: com 25 e 1,28 o player chegava no
+// primeiro chefe (100 mortes) por volta do nivel 8, e como a tela de poder sai
+// de 5 em 5 niveis, isso dava uma carta de poder so a run inteira ate ali. Com
+// 15 e 1,18 o mesmo ponto cai por volta do nivel 12, que ja rende duas.
+inline constexpr float xpBaseRequirement   = 15.0f;
+inline constexpr float xpRequirementGrowth = 1.18f;
 
 // Coleta dos orbes. O ima e maior e puxa mais forte que o do ouro, porque orbe
 // de xp aparece muito mais.
@@ -299,6 +303,26 @@ inline constexpr int enemyPopulationCap = 150;
 // Quantos nascem quando a run comeca: agora sai da dificuldade escolhida
 // (campo initialEnemies da tabela DIFFICULTIES).
 
+// ---- DEPOIS DA VITORIA ----
+// Quem vence os tres chefes pode seguir jogando, e dali em diante a corda vai
+// apertando sozinha: a cada postVictoryStep segundos os inimigos ficam
+// postVictoryGrowth mais rapidos e mais fortes, COMPOSTO - entao a curva sobe
+// cada vez mais rapido, e a pergunta deixa de ser "da para vencer" e passa a
+// ser "quanto tempo voce aguenta".
+//
+// Vida fica de fora: ela ja cresce ate 3x com a run, e empilhar os dois
+// transformaria cada zumbi numa esponja sem deixar a luta mais perigosa.
+inline constexpr float postVictoryStep     = 30.0f;
+inline constexpr float postVictoryGrowth   = 1.15f;
+inline constexpr float postVictoryMaxScale = 6.0f;
+
+// Teto de velocidade depois da vitoria. Maior que o enemySpeedCap de proposito:
+// ali o teto existia para o player sempre poder fugir, e aqui perder essa saida
+// e justamente o ponto.
+inline constexpr float postVictorySpeedCap = 6.5f;
+
+float postVictoryScale(float secondsSinceVictory);
+
 // ---- LEVAS POR TEMPO ----
 // A pressao cresce com a run: as levas vem mais seguidas e maiores.
 inline constexpr float enemySpawnIntervalStart = 2.4f;
@@ -328,6 +352,11 @@ inline constexpr float healthOrbPullSpeedStart   = 70.0f;
 inline constexpr float healthOrbPullAcceleration = 900.0f;
 inline constexpr float healthOrbFrameDuration    = 0.12f;
 inline constexpr float healthOrbDrawSize         = 32.0f;
+
+// Halo amarelo em volta do orbe. O sprite e verde e pequeno, e o chao tambem e
+// verde: sem o halo ele passa despercebido a dois passos de distancia.
+inline constexpr float healthOrbHaloRadius = 26.0f;
+inline constexpr float healthOrbHaloPulse  = 3.5f;
 
 // Brilho de cura sobre o player. Aparece na cura PONTUAL (orbe e CURATIVO) e
 // nao na regeneracao passiva: aquela cura um pouquinho todo frame, e o brilho
