@@ -303,6 +303,29 @@ inline constexpr int enemyPopulationCap = 150;
 // Quantos nascem quando a run comeca: agora sai da dificuldade escolhida
 // (campo initialEnemies da tabela DIFFICULTIES).
 
+// ---------------------------------------------------------------------------
+//  QUANTO DO OURO DA RUN O PLAYER LEVA EMBORA
+// ---------------------------------------------------------------------------
+// Antes, sair a qualquer momento levava 100% - e sem custo nenhum para parar, a
+// jogada otima era farmar ate ficar perigoso e cair fora. Decisao que nao
+// custa nada nao e decisao.
+//
+// Agora a porcentagem SOBE com as mortes, de runGoldBaseKeep ate 100%. Rampa e
+// nao paredao, de proposito: num paredao ("50% ate 100 mortes, 100% depois")
+// existe um instante em que morrer de proposito e a jogada certa, e qualquer
+// regra que se vence com uma acao chata ensina o jogador a ser chato.
+//
+// Abandonar vale o mesmo que morrer, pelo mesmo motivo: se abandonar valesse
+// menos, bastava andar ate um zumbi para converter um no outro.
+inline constexpr float runGoldBaseKeep    = 0.50f;
+inline constexpr float runGoldKeepPerKill = 0.005f;   // +0,5 ponto por morte
+inline constexpr int   runGoldFullAtKills = 100;      // 100 mortes = 100%
+
+// A conta usa as mortes DESDE O ULTIMO DEPOSITO, e nao as da run inteira:
+// matar um chefe guarda o que ja foi juntado e a rampa recomeca, entao
+// continuar arrisca so o ouro novo.
+float runGoldKeepRatio(int killsSinceBank);
+
 // ---- DEPOIS DA VITORIA ----
 // Quem vence os tres chefes pode seguir jogando, e dali em diante a corda vai
 // apertando sozinha: a cada postVictoryStep segundos os inimigos ficam

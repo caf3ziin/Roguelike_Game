@@ -27,7 +27,7 @@ const Upgrade UPGRADES[UPGRADE_COUNT] = {
     { "PERFURANTE",   "a bala atravessa mais inimigos",     4 },
     { "INVESTIDA",    "o dash fere quem for atravessado",   3 },
     { "VAMPIRISMO",   "+2 de vida por inimigo morto",       5 },
-    { "SMG",          "dispara 2x mais rapido, metade do dano", 1, UP_MULTISHOT },
+    { "SMG",          "dispara 2x mais rapido",             1, UP_MULTISHOT },
     { "REGENERACAO",  "+0.5 de vida por segundo",           4 },
     { "+ALCANCE",     "o tiro vai 25% mais longe",          4 },
 };
@@ -114,6 +114,15 @@ float enemyStatScale(int enemiesKilled, float runSeconds) {
     const float progress = runProgressFraction(enemiesKilled, runSeconds);
 
     return 1.0f + (enemyScaleMax - 1.0f) * progress;
+}
+
+float runGoldKeepRatio(int killsSinceBank) {
+    if (killsSinceBank < 0)
+        killsSinceBank = 0;
+
+    const float ratio = runGoldBaseKeep + runGoldKeepPerKill * (float)killsSinceBank;
+
+    return ratio > 1.0f ? 1.0f : ratio;
 }
 
 float postVictoryScale(float secondsSinceVictory) {
@@ -479,8 +488,12 @@ void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run) {
         case UP_SMG:
             // Metade do intervalo = dobro da cadencia. O piso vale aqui
             // tambem, para o SMG nao furar o teto pratico de tiros por segundo.
+            //
+            // Sem penalidade de dano, igual a ESCOPETA: as duas sao a mesma
+            // aposta (dobrar o dano por segundo) por caminhos diferentes, e a
+            // exclusao mutua entre elas ja e o preco. Com a penalidade, o SMG
+            // era a mesma escolha com um imposto - ninguem pegava.
             stats.attackDelay = fmaxf(attackDelayFloor, stats.attackDelay * 0.5f);
-            stats.damageScale *= 0.5f;
             break;
 
         case UP_REGEN:

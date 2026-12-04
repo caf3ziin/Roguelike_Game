@@ -68,7 +68,7 @@ enum PlayerAnimation { PLAYER_RUN, PLAYER_IDLE, PLAYER_ATTACK, PLAYER_DEAD};
 // DIFFICULTY e a tela que abre ao clicar JOGAR, antes da run comecar.
 // DIFFICULTY e a tela que abre ao clicar JOGAR; VICTORY e a dos tres chefes
 // mortos, de onde da para voltar ao menu ou seguir jogando.
-enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, LEVEL_UP, PLAYER_DYING, GAME_OVER, DIFFICULTY, VICTORY };
+enum GameState { MENU, PLAYING, MAP, STATUS_TREE, PAUSED, SETTINGS, INSTRUCTIONS, LEVEL_UP, PLAYER_DYING, GAME_OVER, DIFFICULTY, VICTORY, BOSS_DEFEATED };
 
 enum EnemyState { ROAMING, SEARCHING, ATTACKING, IDLE, DYING};
 
@@ -308,7 +308,23 @@ struct GameStructure {
     float axeSwingTimer = 0.0f;
     Vector2 axeSwingDirection = { 1.0f, 0.0f };
     int gold = 0;        // ouro total, gasto na arvore de status
-    int runGold = 0;     // ouro coletado so nesta run (para a tela de game over)
+    // Ouro ainda EM RISCO: coletado desde o ultimo deposito e sujeito a rampa.
+    // Ele so entra no GAME.gold quando a run fecha.
+    int runGold = 0;
+
+    // Ouro ja GARANTIDO nesta run: depositado ao matar um chefe, e dali em
+    // diante nao se perde mais, nem morrendo.
+    int bankedGold = 0;
+
+    // Mortes desde o ultimo deposito. E o que alimenta a rampa - zera junto
+    // com o deposito, entao continuar depois de um chefe arrisca so o novo.
+    int killsSinceBank = 0;
+
+    // Quanto a ULTIMA run pagou, e quanto ela tinha juntado no total. Guardado
+    // porque o cashOutRun zera tudo, e as telas de fim precisam mostrar a conta
+    // DEPOIS dela ter sido fechada - sem isso o game over mostraria zero.
+    int lastRunPayout = 0;
+    int lastRunEarned = 0;
     // Mortes de inimigos NORMAIS (zumbi, lobo e o que vier). Chefe nao entra:
     // ele e consequencia da progressao, nao combustivel dela. Este numero move
     // a dificuldade da run E os gatilhos de minotauro, e e o que o HUD mostra.
@@ -325,6 +341,11 @@ struct GameStructure {
     // fugir do minotauro matando zumbi e chegar nas 200 mortes com o primeiro
     // chefe ainda vivo, juntando dois (ou tres) chefes na tela ao mesmo tempo.
     bool bossAlive = false;
+
+    // Um chefe (que nao o terceiro) caiu neste frame e a tela de deposito
+    // ainda nao abriu. Flag em vez de trocar o estado na hora porque a morte e
+    // percebida la dentro do laco de limpeza, que ainda tem trabalho a fazer.
+    bool bossScreenPending = false;
 
     // Quantas vezes a run ja foi vencida e continuada, e ha quanto tempo. O
     // relogio so anda depois da vitoria, e e ele que aperta a corda.
@@ -1028,6 +1049,49 @@ void damageEnemyFromPower(Enemy& enemy, int damage) {
 int powerDamage(float scale) {
     const int damage = (int)(player.attackPower * scale);
     return damage < 1 ? 1 : damage;
+}
+
+// Declarado aqui porque o cashOutRun grava assim que fecha a conta, e a
+// definicao do saveGame fica mais abaixo, junto do resto do save.
+void saveGame();
+
+// Que fatia do ouro em risco o player levaria se a run acabasse AGORA.
+float currentGoldKeepRatio() {
+    // O facil ja larga menos ouro por drop (1 a 2 em vez de 1 a 3). Cobrar a
+    // rampa em cima disso seria castigar duas vezes quem ja esta apanhando.
+    if (GAME.difficulty == DIFFICULTY_EASY)
+        return 1.0f;
+
+    return runGoldKeepRatio(GAME.killsSinceBank);
+}
+
+// Guarda o ouro em risco. Chamado ao matar um chefe: dali em diante aquele
+// trecho esta garantido, e a rampa recomeca do zero para o que vier depois.
+void bankRunGold() {
+    GAME.bankedGold += GAME.runGold;
+    GAME.runGold = 0;
+    GAME.killsSinceBank = 0;
+}
+
+// Fecha a run e credita o ouro de verdade. PORTA UNICA: morrer, abandonar pela
+// pausa, sair pela tela de chefe, vencer e ate fechar a janela passam por aqui.
+// Ter um lugar so e o que garante que nenhum caminho credite errado nem
+// esqueca de creditar - e tambem o que torna a regra explicavel em uma frase.
+void cashOutRun() {
+    const int payout =
+        GAME.bankedGold +
+        (int)(GAME.runGold * currentGoldKeepRatio());   // trunca: sempre a favor da casa
+
+    GAME.lastRunEarned = GAME.bankedGold + GAME.runGold;
+    GAME.lastRunPayout = payout;
+
+    GAME.gold += payout;
+
+    GAME.bankedGold = 0;
+    GAME.runGold = 0;
+    GAME.killsSinceBank = 0;
+
+    saveGame();
 }
 
 void spawnEnemy(vector<Enemy>& enemies, EnemyType type) {
@@ -1949,6 +2013,12 @@ int main() {
     // ---- TELA DE VITORIA ----
     // Dois botoes lado a lado: um fecha a run, o outro segue jogando com os
     // inimigos apertando sozinhos dali em diante.
+    // ---- TELA DE CHEFE DERROTADO ----
+    // Mesma forma da de vitoria, menor: e um respiro no meio da run, nao um fim.
+    const Rectangle bossWindow = { 340.0f, 190.0f, 600.0f, 340.0f };
+    const Rectangle bossContinueButton = { 375.0f, 430.0f, 260.0f, 56.0f };
+    const Rectangle bossMenuButton = { 645.0f, 430.0f, 260.0f, 56.0f };
+
     const Rectangle victoryWindow = { 300.0f, 150.0f, 680.0f, 420.0f };
     const Rectangle victoryContinueButton = { 340.0f, 470.0f, 290.0f, 56.0f };
     const Rectangle victoryMenuButton = { 650.0f, 470.0f, 290.0f, 56.0f };
@@ -2615,6 +2685,9 @@ int main() {
         GAME.bossesSpawned = 0;
         GAME.bossesKilled = 0;
         GAME.bossAlive = false;
+        GAME.bossScreenPending = false;
+        GAME.bankedGold = 0;
+        GAME.killsSinceBank = 0;
         GAME.victoryLaps = 0;
         GAME.victoryElapsed = 0.0f;
         GAME.powers.reset();   // nenhum poder atravessa de uma run para a outra
@@ -2953,13 +3026,16 @@ int main() {
             if (CheckCollisionPointRec(mousePosition, resumeButton)) {
                 GAME.gameState = PLAYING;
             } else if (CheckCollisionPointRec(mousePosition, restartButton)) {
-                saveGame();   // abandonar a run tambem a encerra: grava antes de zerar
+                // Reiniciar abandona a run: fecha a conta pela rampa, igual
+                // a morrer. Se valesse menos, bastava andar ate um zumbi para
+                // converter um no outro.
+                cashOutRun();
                 startGame();
             } else if (CheckCollisionPointRec(mousePosition, menuButton)) {
                 StopMusicStream(gameMusic);
                 PlayMusicStream(menuMusic);
                 GAME.gameState = MENU;
-                saveGame();   // idem: sair para o menu encerra a run
+                cashOutRun();   // idem: sair para o menu encerra a run
             } else if (CheckCollisionPointRec(mousePosition, settingsButton)) {
                 settingsReturnState = PAUSED;
                 GAME.gameState = SETTINGS;
@@ -3725,7 +3801,7 @@ int main() {
 
                 if (player.deathHoldTimer >= gameOverDelay) {
                     GAME.gameState = GAME_OVER;
-                    saveGame();   // fim de run: o ouro juntado nela fica garantido
+                    cashOutRun();   // morreu: leva o depositado + a fatia da rampa
                 }
             }
         }
@@ -3740,6 +3816,25 @@ int main() {
                 PlayMusicStream(menuMusic);
                 GAME.worldTimeScale = 1.0f;
                 GAME.gameState = MENU;
+            }
+        }
+
+        if (GAME.gameState == BOSS_DEFEATED) {
+            GAME.worldTimeScale = 0.0f;   // mundo parado por baixo da tela
+
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                const Vector2 bossClick = GetMousePosition();
+
+                if (CheckCollisionPointRec(bossClick, bossContinueButton)) {
+                    GAME.worldTimeScale = 1.0f;
+                    GAME.gameState = PLAYING;
+                } else if (CheckCollisionPointRec(bossClick, bossMenuButton)) {
+                    StopMusicStream(gameMusic);
+                    PlayMusicStream(menuMusic);
+                    GAME.worldTimeScale = 1.0f;
+                    GAME.gameState = MENU;
+                    cashOutRun();
+                }
             }
         }
 
@@ -3762,6 +3857,7 @@ int main() {
                     PlayMusicStream(menuMusic);
                     GAME.worldTimeScale = 1.0f;
                     GAME.gameState = MENU;
+                    cashOutRun();
                 }
             }
         }
@@ -4006,6 +4102,11 @@ int main() {
 
                     if (killedBoss) {
                         GAME.bossesKilled++;
+
+                        // O terceiro nao abre esta tela: ele abre a de vitoria,
+                        // que ja tem continuar e voltar ao menu.
+                        if (GAME.bossesKilled < 3)
+                            GAME.bossScreenPending = true;
                     } else {
                         normalEnemiesKilledThisFrame++;
                     }
@@ -4158,6 +4259,7 @@ int main() {
                 }
 
                 GAME.normalEnemiesKilled++;
+                GAME.killsSinceBank++;   // alimenta a rampa do ouro
 
                 if (GAME.bossesSpawned < 3 &&
                     GAME.normalEnemiesKilled == (GAME.bossesSpawned + 1) * 100) {
@@ -4180,10 +4282,24 @@ int main() {
             // Os tres minotauros mortos fecham a run. So dispara uma vez por
             // volta: o victoryLaps sobe junto, e quem continuar nao cai aqui de
             // novo no frame seguinte.
+            if (GAME.bossScreenPending && GAME.gameState == PLAYING) {
+                GAME.bossScreenPending = false;
+
+                // Matar chefe GUARDA o ouro: dali em diante aquele trecho esta
+                // garantido, e continuar passa a arriscar so o que vier depois.
+                // Sem isso, continuar seria arriscar ouro ja conquistado, e
+                // ninguem apertaria CONTINUAR duas vezes.
+                bankRunGold();
+                GAME.gameState = BOSS_DEFEATED;
+            }
+
             if (GAME.bossesKilled >= 3 && GAME.gameState == PLAYING &&
                 GAME.victoryLaps == 0) {
                 GAME.gameState = VICTORY;
-                saveGame();
+
+                // Vencer deposita: o terceiro chefe caiu, e o que estava em
+                // risco passa a estar garantido mesmo se o player continuar.
+                bankRunGold();
             }
 
             // ---------------- OURO NO CHAO ----------------
@@ -4222,7 +4338,9 @@ int main() {
                     }
 
                     if (collected) {
-                        GAME.gold += drop.value;
+                        // Entra so no ouro EM RISCO. O GAME.gold (que a arvore
+                        // gasta) so e creditado quando a run fecha, pelo
+                        // cashOutRun - senao a rampa nao teria o que cortar.
                         GAME.runGold += drop.value;
                         GAME.goldDrops.erase(GAME.goldDrops.begin() + i);
                     }
@@ -5896,6 +6014,18 @@ int main() {
                     (int)GAME.screen.Center.x - MeasureText("GAME OVER", 50) / 2,
                     285, 50, Fade(RED, fade));
 
+                // A conta do ouro, aqui e nao so no HUD: este e o instante em
+                // que o player precisa entender a regra, porque e o instante em
+                // que ela custou alguma coisa.
+                const char* payoutText = (GAME.lastRunEarned > 0)
+                    ? TextFormat("%d de %d de ouro levados",
+                                 GAME.lastRunPayout, GAME.lastRunEarned)
+                    : "nenhum ouro juntado nesta run";
+
+                DrawText(payoutText,
+                    (int)GAME.screen.Center.x - MeasureText(payoutText, 20) / 2,
+                    348, 20, Fade(GOLD, fade));
+
                 bool gameOverHovered = CheckCollisionPointRec(GetMousePosition(), gameOverMenuButton);
                 DrawRectangleRec(gameOverMenuButton, Fade(gameOverHovered ? BLUE : DARKBLUE, fade));
                 DrawRectangleLinesEx(gameOverMenuButton, 2.0f, Fade(WHITE, fade));
@@ -5904,6 +6034,68 @@ int main() {
                         MeasureText("VOLTAR AO MENU", 20) / 2,
                     (int)gameOverMenuButton.y + 17, 20, Fade(WHITE, fade));
             }
+            if (GAME.gameState == BOSS_DEFEATED) {
+                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height,
+                    Fade(BLACK, 0.7f));
+
+                DrawRectangleRec(bossWindow, Fade((Color){ 26, 22, 30, 255 }, 0.96f));
+                DrawRectangleLinesEx(bossWindow, 3.0f, (Color){ 230, 120, 80, 255 });
+
+                const char* bossTitle = "CHEFE DERROTADO";
+                DrawText(bossTitle,
+                    (int)GAME.screen.Center.x - MeasureText(bossTitle, 40) / 2,
+                    225, 40, (Color){ 255, 150, 100, 255 });
+
+                const char* bossCount = TextFormat("minotauro %d de 3",
+                    GAME.bossesKilled);
+                DrawText(bossCount,
+                    (int)GAME.screen.Center.x - MeasureText(bossCount, 18) / 2,
+                    276, 18, Fade(WHITE, 0.65f));
+
+                // A informacao que decide o clique: o ouro saiu do risco.
+                const char* bankedText = TextFormat("%d de ouro garantido",
+                    GAME.bankedGold);
+                DrawText(bankedText,
+                    (int)GAME.screen.Center.x - MeasureText(bankedText, 28) / 2,
+                    324, 28, GOLD);
+
+                const char* bankedHint =
+                    "nem morrendo voce perde esse ouro agora";
+                DrawText(bankedHint,
+                    (int)GAME.screen.Center.x - MeasureText(bankedHint, 15) / 2,
+                    362, 15, Fade(WHITE, 0.55f));
+
+                const Vector2 bossCursor = GetMousePosition();
+
+                const bool bossContinueHovered =
+                    CheckCollisionPointRec(bossCursor, bossContinueButton);
+                DrawRectangleRec(bossContinueButton,
+                    bossContinueHovered ? (Color){ 30, 120, 60, 255 }
+                                        : (Color){ 20, 80, 45, 255 });
+                DrawRectangleLinesEx(bossContinueButton, 2.0f, WHITE);
+                DrawText("CONTINUAR",
+                    (int)(bossContinueButton.x + bossContinueButton.width / 2.0f) -
+                        MeasureText("CONTINUAR", 20) / 2,
+                    (int)bossContinueButton.y + 12, 20, WHITE);
+                DrawText("so o ouro novo volta ao risco",
+                    (int)(bossContinueButton.x + bossContinueButton.width / 2.0f) -
+                        MeasureText("so o ouro novo volta ao risco", 11) / 2,
+                    (int)bossContinueButton.y + 36, 11, Fade(WHITE, 0.65f));
+
+                const bool bossMenuHovered =
+                    CheckCollisionPointRec(bossCursor, bossMenuButton);
+                DrawRectangleRec(bossMenuButton, bossMenuHovered ? BLUE : DARKBLUE);
+                DrawRectangleLinesEx(bossMenuButton, 2.0f, WHITE);
+                DrawText("VOLTAR AO MENU",
+                    (int)(bossMenuButton.x + bossMenuButton.width / 2.0f) -
+                        MeasureText("VOLTAR AO MENU", 20) / 2,
+                    (int)bossMenuButton.y + 12, 20, WHITE);
+                DrawText("encerra a run e gasta na arvore",
+                    (int)(bossMenuButton.x + bossMenuButton.width / 2.0f) -
+                        MeasureText("encerra a run e gasta na arvore", 11) / 2,
+                    (int)bossMenuButton.y + 36, 11, Fade(WHITE, 0.65f));
+            }
+
             if (GAME.gameState == VICTORY) {
                 DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height,
                     Fade(BLACK, 0.75f));
@@ -5931,7 +6123,8 @@ int main() {
                     { "tempo",            TextFormat("%d:%02d", minutes, seconds) },
                     { "nivel alcancado",  TextFormat("%d", GAME.run.level) },
                     { "inimigos mortos",  TextFormat("%d", GAME.normalEnemiesKilled) },
-                    { "ouro da run",      TextFormat("%d", GAME.runGold) },
+                    { "ouro da run",      TextFormat("%d",
+                                              GAME.bankedGold + GAME.runGold) },
                     { "poderes",          TextFormat("%d / %d",
                                               GAME.powers.usedSlots(), powerSlotCount) }
                 };
@@ -6035,7 +6228,24 @@ int main() {
                     0.0f,
                     WHITE
                 );
-                DrawText(TextFormat("%d", GAME.runGold), 48, 53, 22, GOLD);
+                // Ouro: o total da run e, logo abaixo, o que sobraria se ela
+                // acabasse agora. Sem esse segundo numero a rampa nao cria
+                // tensao nenhuma - cria a impressao de bug na primeira vez que
+                // o player perde metade sem entender por que.
+                DrawText(TextFormat("%d", GAME.bankedGold + GAME.runGold),
+                    48, 53, 22, GOLD);
+
+                const float keepRatio = currentGoldKeepRatio();
+                const int wouldKeep =
+                    GAME.bankedGold + (int)(GAME.runGold * keepRatio);
+
+                const char* keepText = (keepRatio >= 1.0f)
+                    ? TextFormat("%d garantido", wouldKeep)
+                    : TextFormat("%d se morrer agora (%d%%)",
+                                 wouldKeep, (int)(keepRatio * 100.0f));
+
+                DrawText(keepText, 14, 80, 14,
+                    keepRatio >= 1.0f ? Fade(GOLD, 0.8f) : Fade(WHITE, 0.55f));
 
                 // ---- QUADRINHO DA BARRA DE VIDA ----
                 // Mesmo desenho dos nos da arvore de status: caixa preta, borda
@@ -6173,7 +6383,10 @@ int main() {
     // De-Initialization
     //--------------------------------------------------------------------------------------
     saveSettings(musicVolume, fullscreenEnabled, xpOrbMode);   // garante o volume salvo mesmo fechando pelo X
-    saveGame();                     // ouro e niveis da arvore, mesmo fechando pelo X
+    // Fechar no X tambem encerra a run: credita pela rampa, como abandonar.
+    // Nao creditar aqui faria do X um jeito de nao perder nada - e portanto a
+    // jogada otima para quem estivesse com a rampa baixa.
+    cashOutRun();
 
     UnloadRenderTexture(screenTarget);
 
