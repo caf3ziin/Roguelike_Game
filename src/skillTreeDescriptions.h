@@ -3,27 +3,38 @@
 // -----------------------------------------------------------------------------
 // Textos da arvore de status.
 //
-// Fica separado do main.cpp porque é conteudo, nao logica: cresce a cada ramo
-// novo e é editado sozinho, sem precisar rolar mil linhas de jogo.
+// Fica separado do main.cpp porque e conteudo, nao logica: cresce a cada ramo
+// novo e e editado sozinho, sem precisar rolar mil linhas de jogo.
 //
 // Nao use acento aqui dentro: a fonte padrao da raylib so desenha ASCII, e por
 // isso o resto do jogo tambem escreve "CONFIGURACOES", "ARVORE DE STATUS", etc.
 // -----------------------------------------------------------------------------
 
-// Cada ramo da árvore. Serve para escolher a tabela de textos certa.
+// Cada ramo da arvore. SKILL_BRANCH_COUNT fecha a lista e e usado para
+// dimensionar tabelas - ramo novo entra ANTES dele.
 enum SkillBranch {
     SKILL_ATTACK,
     SKILL_DEFENSE,
     SKILL_MOVEMENT,
     SKILL_WEAPONS,
-    SKILL_GOLD
+    SKILL_GOLD,
+    SKILL_VITALITY,
+    SKILL_EXPERIENCE,
+    SKILL_CHOICE,
+    SKILL_REVIVE,
+    SKILL_BRANCH_COUNT
 };
 
-// Quantos nós cada ramo tem.
-const int SKILL_NODES_PER_BRANCH = 3;
+// O ramo mais longo. Serve de tamanho para as tabelas de texto; ramos menores
+// simplesmente deixam o resto da linha sem uso.
+const int SKILL_MAX_NODES = 6;
 
-// Valores de balanceamento que aparecem escritos dentro das descrições.
-// O main preenche isso com as constantes de verdade do jogo, então o texto
+// Quantos nos este ramo tem de verdade. Os ramos deixaram de ter todos o mesmo
+// tamanho: nao faz sentido "reviver seis vezes", nem parar o ataque em tres.
+int getSkillNodeCount(SkillBranch branch);
+
+// Valores de balanceamento que aparecem escritos dentro das descricoes.
+// O main preenche isso com as constantes de verdade do jogo, entao o texto
 // nunca fica mentindo quando o balanceamento mudar.
 struct SkillValues {
     int attackPerLevel = 0;      // dano a mais por nivel
@@ -31,9 +42,12 @@ struct SkillValues {
     float speedPerLevel = 0.0f;  // velocidade a mais NESTE nivel (varia por no)
     int goldChancePerLevel = 0;  // pontos percentuais de chance de drop por nivel
     int goldAmountPerLevel = 0;  // ouro a mais em cada drop por nivel
+    int healthPerLevel = 0;      // vida maxima a mais por nivel
+    int xpPercentPerLevel = 0;   // por cento de xp a mais por nivel
+    int revivePercent = 0;       // com quanta vida o revive levanta o player
 };
 
-// Nome curto do nó, usado como título do tooltip.
+// Nome curto do no, usado como titulo do tooltip.
 const char* getSkillName(SkillBranch branch, int level);
 
 // Frase explicando o efeito, ja com os numeros preenchidos.

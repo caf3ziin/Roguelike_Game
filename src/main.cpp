@@ -320,6 +320,10 @@ struct GameStructure {
     // com o deposito, entao continuar depois de um chefe arrisca so o novo.
     int killsSinceBank = 0;
 
+    // Revives que ainda restam NESTA run. Recarregado pelo nivel do ramo no
+    // comeco de cada run.
+    int revivesLeft = 0;
+
     // Quanto a ULTIMA run pagou, e quanto ela tinha juntado no total. Guardado
     // porque o cashOutRun zera tudo, e as telas de fim precisam mostrar a conta
     // DEPOIS dela ter sido fechada - sem isso o game over mostraria zero.
@@ -411,6 +415,12 @@ struct Players : PlayerRunStats {
     int goldLevel = 0;         // quantos nos do ramo do ouro ja foram comprados
     int goldDropLevel = 0;     // aumenta a CHANCE de dropar
     int goldAmountLevel = 0;   // aumenta a QUANTIDADE dropada
+
+    // Ramos novos da arvore.
+    int vitalityLevel = 0;     // vida maxima permanente
+    int experienceLevel = 0;   // xp ganho a mais
+    int choiceLevel = 0;       // cartas a mais na tela de melhoria
+    int reviveLevel = 0;       // revives por run
 
     // attackDelay (o intervalo entre tiros) fica no PlayerRunStats, porque uma
     // melhoria mexe nele. Este aqui e so o relogio: conta pra baixo e libera o
@@ -1639,22 +1649,37 @@ void loadSaveState() {
     player.goldLevel       = readSavedInt(fileText, "goldLevel",       player.goldLevel);
     player.goldDropLevel   = readSavedInt(fileText, "goldDropLevel",   player.goldDropLevel);
     player.goldAmountLevel = readSavedInt(fileText, "goldAmountLevel", player.goldAmountLevel);
+    player.vitalityLevel   = readSavedInt(fileText, "vitalityLevel",   player.vitalityLevel);
+    player.experienceLevel = readSavedInt(fileText, "experienceLevel", player.experienceLevel);
+    player.choiceLevel     = readSavedInt(fileText, "choiceLevel",     player.choiceLevel);
+    player.reviveLevel     = readSavedInt(fileText, "reviveLevel",     player.reviveLevel);
 
     UnloadFileText(fileText);
 
-    // O arquivo pode ter sido editado na mao: nao confie nos numeros.
-    // Nivel acima do teto deixaria um ramo comprado e sem no para clicar.
-    const float maxLevel = (float)SKILL_NODES_PER_BRANCH;
+    // O arquivo pode ter sido editado na mao: nao confie nos numeros. Cada
+    // ramo tem o SEU teto agora - um nivel acima dele deixaria o ramo comprado
+    // e sem no para clicar, ou pior, leria custo fora da tabela.
+    auto clampLevel = [](int level, SkillBranch branch) {
+        const int top = getSkillNodeCount(branch);
+        return level < 0 ? 0 : (level > top ? top : level);
+    };
 
     if (GAME.gold < 0)
         GAME.gold = 0;
 
-    player.attackLevel     = (int)Clamp((float)player.attackLevel,     0.0f, maxLevel);
-    player.defenseLevel    = (int)Clamp((float)player.defenseLevel,    0.0f, maxLevel);
-    player.movementLevel   = (int)Clamp((float)player.movementLevel,   0.0f, maxLevel);
-    player.goldLevel       = (int)Clamp((float)player.goldLevel,       0.0f, maxLevel);
-    player.goldDropLevel   = (int)Clamp((float)player.goldDropLevel,   0.0f, maxLevel);
-    player.goldAmountLevel = (int)Clamp((float)player.goldAmountLevel, 0.0f, maxLevel);
+    player.attackLevel     = clampLevel(player.attackLevel,     SKILL_ATTACK);
+    player.defenseLevel    = clampLevel(player.defenseLevel,    SKILL_DEFENSE);
+    player.movementLevel   = clampLevel(player.movementLevel,   SKILL_MOVEMENT);
+    player.goldLevel       = clampLevel(player.goldLevel,       SKILL_GOLD);
+    player.vitalityLevel   = clampLevel(player.vitalityLevel,   SKILL_VITALITY);
+    player.experienceLevel = clampLevel(player.experienceLevel, SKILL_EXPERIENCE);
+    player.choiceLevel     = clampLevel(player.choiceLevel,     SKILL_CHOICE);
+    player.reviveLevel     = clampLevel(player.reviveLevel,     SKILL_REVIVE);
+
+    // Os dois contadores do ouro sao derivados do nivel do ramo, entao nao
+    // precisam de teto proprio: so nao podem ser negativos.
+    if (player.goldDropLevel < 0) player.goldDropLevel = 0;
+    if (player.goldAmountLevel < 0) player.goldAmountLevel = 0;
 }
 
 // Grava os niveis, e nao o attackPower/defense/speed que sai deles: assim
@@ -1668,14 +1693,22 @@ void saveGame() {
         "movementLevel=%d\n"
         "goldLevel=%d\n"
         "goldDropLevel=%d\n"
-        "goldAmountLevel=%d\n",
+        "goldAmountLevel=%d\n"
+        "vitalityLevel=%d\n"
+        "experienceLevel=%d\n"
+        "choiceLevel=%d\n"
+        "reviveLevel=%d\n",
         GAME.gold,
         player.attackLevel,
         player.defenseLevel,
         player.movementLevel,
         player.goldLevel,
         player.goldDropLevel,
-        player.goldAmountLevel));
+        player.goldAmountLevel,
+        player.vitalityLevel,
+        player.experienceLevel,
+        player.choiceLevel,
+        player.reviveLevel));
 }
 
 /*
@@ -2085,7 +2118,7 @@ int main() {
         { "ESC",             "Pausar" },
         { "F1",              "Modo debug" },
         { "F2",              "Trocar a aparencia do personagem" },
-        { "CTRL + F12",      "Apagar o save (so no menu)" }
+        { "CTRL + F10",      "Apagar o save (so no menu)" }
     };
 
     static const InstructionLine howToPlayLines[] = {
@@ -2157,42 +2190,108 @@ int main() {
     // devolvem o jogador. Evita precisar de um estado separado so para o menu.
     GameState settingsReturnState = PAUSED;
     const Vector2 statusTreeCenter = { 700.0f, 430.0f };
-    const Vector2 attackNodes[] = {
-        { 650.0f, 310.0f }, { 570.0f, 240.0f }, { 480.0f, 170.0f }
-    };
-    const Vector2 defenseNodes[] = {
-        { 600.0f, 390.0f }, { 500.0f, 340.0f }, { 390.0f, 270.0f }
-    };
-    const Vector2 movementNodes[] = {
-        { 800.0f, 390.0f }, { 900.0f, 340.0f }, { 1010.0f, 270.0f }
-    };
-    const Vector2 weaponsNodes[] = {
-        { 760.0f, 300.0f }, { 830.0f, 230.0f }, { 920.0f, 170.0f }
-    };
-    // Ramo do ouro: sobe reto pelo meio, entre o de ataque e o de armas.
-    // No 1 = chance de dropar, no 2 = quantidade, no 3 = os dois.
-    const Vector2 goldNodes[] = {
-        { 700.0f, 270.0f }, { 700.0f, 180.0f }, { 700.0f, 90.0f }
-    };
+    // ---------------- A ARVORE, COMO DADO ----------------
+    // Antes eram cinco vetores de posicao soltos, com o desenho, o clique e o
+    // tooltip repetidos ramo a ramo. Para chegar a nove ramos isso teria que
+    // ser escrito nove vezes em quatro lugares - entao virou tabela: cada ramo
+    // diz onde comeca, para onde cresce e quanto custa, e um laco so trata
+    // todos. Ramo novo agora e uma linha aqui e uma no skillTreeDescriptions.
+    //
+    // Os cinco ramos antigos mantiveram o ANGULO em que ja estavam (eles
+    // abrem em leque pela metade de cima); os quatro novos ocupam a metade de
+    // baixo, que estava vazia. O espacamento encolheu de ~110 para 48 porque
+    // agora sao ate seis nos por ramo no lugar de tres, e o fundo da arvore
+    // tem 1376x768.
     const float statusNodeRadius = 12.0f;
-    const int statusUpgradeCosts[] = { 10, 20, 30 };
-    const int goldUpgradeCosts[] = { 5, 15, 25 };   // mais baratos que os outros ramos
+    const float skillNodeSpacing = 48.0f;
+
+    const int attackCosts[]     = { 10, 20, 30, 50, 80, 120 };
+    const int defenseCosts[]    = { 10, 20, 30, 50, 80, 120 };
+    const int movementCosts[]   = { 10, 20, 30, 50, 80, 120 };
+    const int weaponsCosts[]    = { 10, 20, 30 };
+    const int goldCosts[]       = { 5, 15, 25, 40, 65, 100 };   // sempre o mais barato
+    const int vitalityCosts[]   = { 10, 20, 30, 50, 80, 120 };
+    const int experienceCosts[] = { 40, 70, 110, 160 };
+    const int choiceCosts[]     = { 120, 260 };
+    const int reviveCosts[]     = { 200 };
+
+    struct SkillBranchInfo {
+        SkillBranch id;
+        int* level;            // aponta para o campo do player; nullptr = nao compravel
+        const int* costs;
+        int costCount;         // quantos custos a tabela acima tem de verdade
+        float angleDegrees;    // direcao em que o ramo cresce, a partir do centro
+        float firstRadius;     // distancia do centro ate o primeiro no
+        Texture2D* icon;       // nullptr = no sem icone
+    };
+
+    // Quantos nos este ramo REALMENTE tem. O tamanho vem do descricoes, mas
+    // nunca passa do numero de custos escritos aqui: se alguem acrescentar um
+    // no la e esquecer o preco aqui, o ramo fica um no menor em vez de ler
+    // memoria fora da tabela.
+    auto skillBranchNodes = [](const SkillBranchInfo& branch) {
+        const int declared = getSkillNodeCount(branch.id);
+        return declared < branch.costCount ? declared : branch.costCount;
+    };
+
+    const SkillBranchInfo skillBranches[] = {
+        { SKILL_ATTACK,     &player.attackLevel,     attackCosts,     6, -112.0f, 130.0f, &attackStatsIcon  },
+        { SKILL_GOLD,       &player.goldLevel,       goldCosts,       6,  -90.0f, 160.0f, &luckStatsIcon    },
+        { SKILL_WEAPONS,    nullptr,                 weaponsCosts,    3,  -65.0f, 143.0f, nullptr           },
+        { SKILL_DEFENSE,    &player.defenseLevel,    defenseCosts,    6, -158.0f, 108.0f, &defenseStatsIcon },
+        { SKILL_MOVEMENT,   &player.movementLevel,   movementCosts,   6,  -22.0f, 108.0f, &speedStatsIcon   },
+        { SKILL_VITALITY,   &player.vitalityLevel,   vitalityCosts,   6,   25.0f, 130.0f, nullptr           },
+        { SKILL_EXPERIENCE, &player.experienceLevel, experienceCosts, 4,   70.0f, 130.0f, nullptr           },
+        { SKILL_CHOICE,     &player.choiceLevel,     choiceCosts,     2,  110.0f, 130.0f, nullptr           },
+        { SKILL_REVIVE,     &player.reviveLevel,     reviveCosts,     1,  155.0f, 130.0f, nullptr           },
+    };
+    const int skillBranchCount = (int)(sizeof(skillBranches) / sizeof(skillBranches[0]));
+
+    // Posicao de um no: anda em linha reta na direcao do ramo. Calcular em vez
+    // de escrever a mao e o que torna "mais um no" uma mudanca de um numero.
+    auto skillNodePosition = [&](const SkillBranchInfo& branch, int node) {
+        const float radians = branch.angleDegrees * DEG2RAD;
+        const float distance = branch.firstRadius + skillNodeSpacing * node;
+
+        return Vector2{
+            statusTreeCenter.x + cosf(radians) * distance,
+            statusTreeCenter.y + sinf(radians) * distance
+        };
+    };
 
     // Ganho de cada nivel. Estao nomeados porque as descricoes do tooltip leem
     // daqui: mudando o balanceamento, o texto muda junto sozinho.
     const int attackPowerPerLevel = 5;
     const int defensePerLevel = 5;
+
+    // Ramos novos. Vitalidade e o buraco mais obvio que a arvore tinha: sem
+    // ela a vida base de 100 era o teto de erro do player a run inteira.
+    const int healthPerVitalityLevel = 15;
+    const int xpPercentPerLevel = 12;
+    const int revivePercent = 40;
+
+    // Folego depois de levantar. Sem ele a mesma horda que matou o player o
+    // mata de novo no frame seguinte, e a carga some sem ele ver que existiu.
+    const float reviveInvulnerability = 2.0f;
     // Ganho de velocidade de CADA no do ramo de movimento, em ordem. Virou
     // tabela porque os nos deixaram de valer todos a mesma coisa: o ultimo e
     // o salto grande, os dois primeiros sao degraus curtos.
-    const float movementSpeedPerLevel[3] = { 0.4f, 0.5f, 1.0f };
+    // Um ganho por NO, e nao um valor unico vezes o nivel: os degraus sao
+    // diferentes de proposito. Os tres ultimos sao menores que o terceiro
+    // porque o player ja corre muito ali - somando tudo da +3,0 em cima dos
+    // 3,8 de base, e o inimigo mais rapido do jogo (fora pos-vitoria) e 3,7.
+    const float movementSpeedPerLevel[SKILL_MAX_NODES] =
+        { 0.4f, 0.5f, 1.0f, 0.3f, 0.35f, 0.45f };
 
     const SkillValues skillValues = {
         .attackPerLevel = attackPowerPerLevel,
         .defensePerLevel = defensePerLevel,
         .speedPerLevel = movementSpeedPerLevel[0],   // trocado por no no tooltip
         .goldChancePerLevel = (int)(goldDropChancePerLevel * 100.0f),
-        .goldAmountPerLevel = goldValuePerLevel
+        .goldAmountPerLevel = goldValuePerLevel,
+        .healthPerLevel = healthPerVitalityLevel,
+        .xpPercentPerLevel = xpPercentPerLevel,
+        .revivePercent = revivePercent
     };
 
     // ---------------- STATS QUE SAEM DOS NIVEIS SALVOS ----------------
@@ -2211,8 +2310,14 @@ int main() {
 
         // Cada no comprado soma o SEU ganho, e nao um valor unico vezes o
         // nivel: os tres degraus do ramo de movimento sao diferentes.
-        for (int i = 0; i < player.movementLevel && i < 3; i++)
+        for (int i = 0; i < player.movementLevel && i < SKILL_MAX_NODES; i++)
             player.speed += movementSpeedPerLevel[i];
+
+        // Vitalidade sobe o teto de vida. A vida ATUAL nao e mexida aqui: quem
+        // enche a barra no inicio da run e o startGame, e no meio da run este
+        // caminho nem roda.
+        player.maxHealthPoints = playerDefaults.maxHealthPoints +
+            player.vitalityLevel * healthPerVitalityLevel;
 
         player.body.speed  = (float)player.speed;
     };
@@ -2229,7 +2334,11 @@ int main() {
         player.goldLevel = 0;
         player.goldDropLevel = 0;
         player.goldAmountLevel = 0;
-        applySkillLevels();   // devolve attackPower, defense e speed para a base
+        player.vitalityLevel = 0;
+        player.experienceLevel = 0;
+        player.choiceLevel = 0;
+        player.reviveLevel = 0;
+        applySkillLevels();   // devolve os stats para a base
 
         if (FileExists(saveFilePath))
             remove(saveFilePath);
@@ -2239,11 +2348,30 @@ int main() {
 
     // ---------------- TELA DE MELHORIA DE NIVEL ----------------
     // Tres cartas lado a lado, centralizadas nos 1280x720.
-    const Rectangle levelUpCards[3] = {
-        { 160.0f, 200.0f, 300.0f, 300.0f },
-        { 490.0f, 200.0f, 300.0f, 300.0f },
-        { 820.0f, 200.0f, 300.0f, 300.0f }
+    // As cartas deixaram de ser tres fixas: o ramo ESCOLHA da arvore acrescenta
+    // uma quarta e uma quinta. Com mais cartas elas estreitam para caber nos
+    // 1280 - por isso a posicao e calculada em vez de escrita a mao.
+    Rectangle levelUpCards[levelUpMaxCards] = {};
+
+    auto layoutLevelUpCards = [&](int count) {
+        if (count < 1) count = 1;
+        if (count > levelUpMaxCards) count = levelUpMaxCards;
+
+        const float gap = 30.0f;
+        const float usable = GAME.screen.Width - 80.0f;   // margem dos dois lados
+
+        float width = (usable - gap * (count - 1)) / count;
+        if (width > 300.0f)
+            width = 300.0f;   // nao estica alem do tamanho de sempre
+
+        const float total = width * count + gap * (count - 1);
+        const float startX = GAME.screen.Center.x - total / 2.0f;
+
+        for (int i = 0; i < count; i++)
+            levelUpCards[i] = { startX + (width + gap) * i, 200.0f, width, 300.0f };
     };
+
+    layoutLevelUpCards(levelUpBaseCards);
 
     // Fica abaixo das cartas e so responde depois que uma delas e marcada.
     const Rectangle levelUpConfirmButton = { 490.0f, 538.0f, 300.0f, 54.0f };
@@ -2262,6 +2390,13 @@ int main() {
         // as duas telas acharem que sao do nivel final.
         const int screenLevel = GAME.run.level - GAME.run.pendingLevelUps + 1;
 
+        // Quantas cartas esta tela mostra: tres, mais uma por no do ramo
+        // ESCOLHA ja comprado.
+        const int cardCount = levelUpBaseCards + player.choiceLevel;
+
+        GAME.run.choiceCount = cardCount < levelUpMaxCards ? cardCount : levelUpMaxCards;
+        layoutLevelUpCards(GAME.run.choiceCount);
+
         levelUpIsPower = (powerLevelInterval > 0) &&
                          (screenLevel % powerLevelInterval == 0);
 
@@ -2272,7 +2407,7 @@ int main() {
                 GAME.run.level * 7919u + GAME.normalEnemiesKilled * 104729u +
                 (unsigned int)(GAME.run.elapsed * 1000.0f) + 1u);
 
-            if (rollPowerChoices(GAME.powers, GAME.run.choices, seed) == 0) {
+            if (rollPowerChoices(GAME.powers, GAME.run.choices, cardCount, seed) == 0) {
                 // Slots cheios e tudo no maximo: nao ha poder a oferecer, e a
                 // tela volta a ser de status em vez de abrir vazia.
                 levelUpIsPower = false;
@@ -2280,7 +2415,7 @@ int main() {
         }
 
         if (!levelUpIsPower)
-            rollUpgradeChoices(GAME.run, player, gen);
+            rollUpgradeChoices(GAME.run, player, gen, GAME.run.choiceCount);
 
         GAME.run.selected = -1;
         GAME.gameState = LEVEL_UP;
@@ -2688,6 +2823,7 @@ int main() {
         GAME.bossScreenPending = false;
         GAME.bankedGold = 0;
         GAME.killsSinceBank = 0;
+        GAME.revivesLeft = player.reviveLevel;   // recarrega a cada run
         GAME.victoryLaps = 0;
         GAME.victoryElapsed = 0.0f;
         GAME.powers.reset();   // nenhum poder atravessa de uma run para a outra
@@ -2718,7 +2854,11 @@ int main() {
         // struct - tirado de um Players novo em vez de numeros repetidos aqui,
         // para nao sair de sincronia se os padroes mudarem.
         const Players playerDefaults;
-        player.maxHealthPoints  = playerDefaults.maxHealthPoints;
+
+        // maxHealthPoints NAO entra nesta lista: ele passou a vir da arvore
+        // (ramo VITALIDADE) e quem o calcula e o applySkillLevels, logo acima.
+        // Zerar aqui apagaria o ramo inteiro em silencio - a vida voltaria a
+        // 100 toda run e o player nunca entenderia por que pagou por ela.
         player.attackDelay      = playerDefaults.attackDelay;
         player.dashCooldown     = playerDefaults.dashCooldown;
         player.projectileCount  = playerDefaults.projectileCount;
@@ -2847,7 +2987,10 @@ int main() {
             // CTRL+F12 apaga o save. So no menu principal: no meio de uma run
             // isso tiraria os upgrades que a partida esta usando. O CTRL junto
             // evita perder tudo num F12 sem querer.
-            if (IsKeyPressed(KEY_F12) &&
+            // F10 e nao F12: a raylib usa F12 para tirar screenshot por conta
+            // propria, e nao da para desligar isso sem recompilar a biblioteca.
+            // Quem fosse apagar o save enchia a pasta do jogo de png.
+            if (IsKeyPressed(KEY_F10) &&
                 (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) {
                 resetSaveState();
             }
@@ -2955,52 +3098,75 @@ int main() {
                     // no fim do laco em vez de uma vez por ramo.
                     bool boughtSomething = false;
 
-                    for (int i = 0; i < 3; i++) {
-                        Vector2 attackNode = skillTreeToScreen(attackNodes[i]);
-                        Vector2 defenseNode = skillTreeToScreen(defenseNodes[i]);
-                        Vector2 movementNode = skillTreeToScreen(movementNodes[i]);
-                        Vector2 goldNode = skillTreeToScreen(goldNodes[i]);
-                        float nodeRadius = statusNodeRadius * skillTreeZoom;
+                    const float nodeRadius = statusNodeRadius * skillTreeZoom;
 
-                        if (i == player.attackLevel &&
-                            CheckCollisionPointCircle(mousePosition, attackNode, nodeRadius) &&
-                            GAME.gold >= statusUpgradeCosts[i]) {
-                            GAME.gold -= statusUpgradeCosts[i];
-                            player.attackPower += attackPowerPerLevel;
-                            player.attackLevel++;
-                            boughtSomething = true;
+                    for (int b = 0; b < skillBranchCount; b++) {
+                        const SkillBranchInfo& branch = skillBranches[b];
+
+                        if (!branch.level)
+                            continue;   // ramo de vitrine (armas): nao se compra
+
+                        const int nodes = skillBranchNodes(branch);
+                        const int next = *branch.level;
+
+                        // So o PROXIMO no do ramo e clicavel: os anteriores ja
+                        // sao seus e os seguintes ainda estao trancados.
+                        if (next >= nodes)
+                            continue;
+
+                        const int cost = branch.costs[next];
+
+                        if (GAME.gold < cost)
+                            continue;
+
+                        if (!CheckCollisionPointCircle(mousePosition,
+                                skillTreeToScreen(skillNodePosition(branch, next)),
+                                nodeRadius))
+                            continue;
+
+                        GAME.gold -= cost;
+                        (*branch.level)++;
+                        boughtSomething = true;
+
+                        // Efeito imediato de cada ramo. Os que mexem em stat do
+                        // player sao aplicados aqui E pelo applySkillLevels no
+                        // inicio da run; os que mudam regra (cartas, revive) sao
+                        // lidos direto do nivel quando a regra roda.
+                        switch (branch.id) {
+                            case SKILL_ATTACK:
+                                player.attackPower += attackPowerPerLevel;
+                                break;
+
+                            case SKILL_DEFENSE:
+                                player.defense += defensePerLevel;
+                                break;
+
+                            case SKILL_MOVEMENT:
+                                player.speed += movementSpeedPerLevel[next];
+                                player.body.speed = player.speed;   // e o corpo que anda
+                                break;
+
+                            case SKILL_GOLD:
+                                // Os nos se alternam: chance, quantidade, e de
+                                // tres em tres um que melhora as duas.
+                                if (next % 3 == 0 || next % 3 == 2) player.goldDropLevel++;
+                                if (next % 3 == 1 || next % 3 == 2) player.goldAmountLevel++;
+                                break;
+
+                            case SKILL_VITALITY:
+                                player.maxHealthPoints += healthPerVitalityLevel;
+                                player.healthPoints += healthPerVitalityLevel;
+                                break;
+
+                            case SKILL_EXPERIENCE:
+                            case SKILL_CHOICE:
+                            case SKILL_REVIVE:
+                            case SKILL_WEAPONS:
+                            case SKILL_BRANCH_COUNT:
+                                break;   // sem stat para mexer na hora
                         }
 
-                        if (i == player.defenseLevel &&
-                            CheckCollisionPointCircle(mousePosition, defenseNode, nodeRadius) &&
-                            GAME.gold >= statusUpgradeCosts[i]) {
-                            GAME.gold -= statusUpgradeCosts[i];
-                            player.defense += defensePerLevel;
-                            player.defenseLevel++;
-                            boughtSomething = true;
-                        }
-
-                        if (i == player.movementLevel &&
-                            CheckCollisionPointCircle(mousePosition, movementNode, nodeRadius) &&
-                            GAME.gold >= statusUpgradeCosts[i]) {
-                            GAME.gold -= statusUpgradeCosts[i];
-                            player.speed += movementSpeedPerLevel[i];
-                            player.body.speed = (float)player.speed;  // e o corpo que anda
-                            player.movementLevel++;
-                            boughtSomething = true;
-                        }
-
-                        if (i == player.goldLevel &&
-                            CheckCollisionPointCircle(mousePosition, goldNode, nodeRadius) &&
-                            GAME.gold >= goldUpgradeCosts[i]) {
-                            GAME.gold -= goldUpgradeCosts[i];
-
-                            if (i == 0 || i == 2) player.goldDropLevel++;    // chance
-                            if (i == 1 || i == 2) player.goldAmountLevel++;  // quantidade
-
-                            player.goldLevel++;
-                            boughtSomething = true;
-                        }
+                        break;   // um clique compra no maximo um no
                     }
 
                     // Grava na hora da compra. Sem isso o progresso so ia para o
@@ -3433,7 +3599,7 @@ int main() {
         if (frameState == LEVEL_UP && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             const Vector2 cardCursor = GetMousePosition();
 
-            for (int slot = 0; slot < 3; slot++) {
+            for (int slot = 0; slot < GAME.run.choiceCount; slot++) {
                 if (GAME.run.choices[slot] < 0)
                     continue;
 
@@ -3770,12 +3936,37 @@ int main() {
         // Dispara no frame em que a vida zera: tira o controle do player, comeca
         // a animacao de morte e liga a camera lenta.
         if (GAME.gameState == PLAYING && player.healthPoints <= 0) {
+            // ---- SEGUNDA CHANCE ----
+            // Gasta uma carga e levanta o player no lugar, em vez de ir para a
+            // morte. A carga vem do ramo da arvore e e por RUN: recarrega no
+            // startGame, nao aqui.
+            if (GAME.revivesLeft > 0) {
+                GAME.revivesLeft--;
+
+                player.healthPoints =
+                    (player.maxHealthPoints * revivePercent) / 100;
+
+                if (player.healthPoints < 1)
+                    player.healthPoints = 1;
+
+                // Um respiro de invulnerabilidade, senao a mesma horda que
+                // matou o player o mata de novo no frame seguinte e a carga
+                // some sem ele perceber que existiu.
+                player.invulnerableTimer = reviveInvulnerability;
+                player.hitFlashTimer = reviveInvulnerability;
+
+                player.healEffectPlaying = true;
+                player.healEffectFrame = 0;
+                player.healEffectTimer = 0.0f;
+            } else {
+
             player.healthPoints = 0;           // evita vida negativa no HUD
             GAME.gameState = PLAYER_DYING;
             setPlayerAnimation(PLAYER_DEAD);   // zera currentFrame e frameTimer
             player.deathTimer = 0.0f;
             player.deathHoldTimer = 0.0f;
             gameOverFadeTimer = 0.0f;
+            }
         }
 
         if (GAME.gameState == PLAYER_DYING) {
@@ -4671,7 +4862,16 @@ int main() {
                     }
 
                     if (collected) {
-                        grantXp(GAME.run, orb.value);   // sobe de nivel sozinho se encheu
+                        // O ramo EXPERIENCIA da arvore multiplica o xp antes
+                        // de entrar. Piso de 1 para que nenhum orbe chegue a
+                        // valer zero por causa do arredondamento.
+                        int xpGained = (int)(orb.value *
+                            (1.0f + player.experienceLevel * xpPercentPerLevel / 100.0f));
+
+                        if (xpGained < 1)
+                            xpGained = 1;
+
+                        grantXp(GAME.run, xpGained);   // sobe de nivel sozinho se encheu
                         GAME.run.orbs.erase(GAME.run.orbs.begin() + i);
                     }
                 }
@@ -5031,52 +5231,58 @@ int main() {
                 );
 
                 Vector2 screenCenter = skillTreeToScreen(statusTreeCenter);
-                DrawLineEx(screenCenter, skillTreeToScreen(attackNodes[0]), 3.0f, DARKBROWN);
-                DrawLineEx(screenCenter, skillTreeToScreen(defenseNodes[0]), 3.0f, DARKBROWN);
-                DrawLineEx(screenCenter, skillTreeToScreen(movementNodes[0]), 3.0f, DARKBROWN);
-                DrawLineEx(screenCenter, skillTreeToScreen(weaponsNodes[0]), 3.0f, DARKBROWN);
-                DrawLineEx(screenCenter, skillTreeToScreen(goldNodes[0]), 3.0f, DARKBROWN);
-                for (int i = 0; i < 2; i++) {
-                    DrawLineEx(skillTreeToScreen(attackNodes[i]), skillTreeToScreen(attackNodes[i + 1]),
-                        3.0f, DARKBROWN);
-                    DrawLineEx(skillTreeToScreen(defenseNodes[i]), skillTreeToScreen(defenseNodes[i + 1]),
-                        3.0f, DARKBROWN);
-                    DrawLineEx(skillTreeToScreen(movementNodes[i]), skillTreeToScreen(movementNodes[i + 1]),
-                        3.0f, DARKBROWN);
-                    DrawLineEx(skillTreeToScreen(weaponsNodes[i]), skillTreeToScreen(weaponsNodes[i + 1]),
-                        3.0f, DARKBROWN);
-                    DrawLineEx(skillTreeToScreen(goldNodes[i]), skillTreeToScreen(goldNodes[i + 1]),
-                        3.0f, DARKBROWN);
+
+                // Galhos: do centro ate o primeiro no, e de no a no. Um laco
+                // sobre a tabela desenha todos os ramos, de qualquer tamanho.
+                for (int b = 0; b < skillBranchCount; b++) {
+                    const SkillBranchInfo& branch = skillBranches[b];
+                    const int nodes = skillBranchNodes(branch);
+
+                    if (nodes <= 0)
+                        continue;
+
+                    DrawLineEx(screenCenter,
+                        skillTreeToScreen(skillNodePosition(branch, 0)), 3.0f, DARKBROWN);
+
+                    for (int i = 0; i + 1 < nodes; i++)
+                        DrawLineEx(
+                            skillTreeToScreen(skillNodePosition(branch, i)),
+                            skillTreeToScreen(skillNodePosition(branch, i + 1)),
+                            3.0f, DARKBROWN);
                 }
 
                 DrawCircleV(screenCenter, 34.0f, RED);
                 DrawCircleV(screenCenter, 22.0f, ORANGE);
                 DrawCircleLines((int)screenCenter.x, (int)screenCenter.y, 34.0f, WHITE);
 
-                for (int i = 0; i < 3; i++) {
-                    // ATAQUE
-                    drawImageStatusNode(skillTreeToScreen(attackNodes[i]), statusNodeRadius * skillTreeZoom,
-                        i < player.attackLevel,
-                        i == player.attackLevel && GAME.gold >= statusUpgradeCosts[i],
-                        statusUpgradeCosts[i], attackStatsIcon);
+                // Nos. O ramo de armas nao tem nivel (nao se compra), entao
+                // aparece sempre trancado e sem preco clicavel.
+                for (int b = 0; b < skillBranchCount; b++) {
+                    const SkillBranchInfo& branch = skillBranches[b];
+                    const int nodes = skillBranchNodes(branch);
+                    const int level = branch.level ? *branch.level : 0;
 
-                    // DEFESA
-                    drawDefenseStatusNode(skillTreeToScreen(defenseNodes[i]), statusNodeRadius * skillTreeZoom,
-                        i < player.defenseLevel,
-                        i == player.defenseLevel && GAME.gold >= statusUpgradeCosts[i],
-                        statusUpgradeCosts[i], defenseStatsIcon);
+                    for (int i = 0; i < nodes; i++) {
+                        const Vector2 at =
+                            skillTreeToScreen(skillNodePosition(branch, i));
+                        const float radius = statusNodeRadius * skillTreeZoom;
 
-                    // VELOCIDADE
-                    drawImageStatusNode(skillTreeToScreen(movementNodes[i]), statusNodeRadius * skillTreeZoom,
-                        i < player.movementLevel,
-                        i == player.movementLevel && GAME.gold >= statusUpgradeCosts[i],
-                        statusUpgradeCosts[i], speedStatsIcon);
-                    drawStatusNode(skillTreeToScreen(weaponsNodes[i]), statusNodeRadius * skillTreeZoom,
-                        false, false, statusUpgradeCosts[i], 0);
-                    drawImageStatusNode(skillTreeToScreen(goldNodes[i]), statusNodeRadius * skillTreeZoom,
-                        i < player.goldLevel,
-                        i == player.goldLevel && GAME.gold >= goldUpgradeCosts[i],
-                        goldUpgradeCosts[i], luckStatsIcon);
+                        const bool bought = branch.level && i < level;
+                        const bool buyable = branch.level && i == level &&
+                                             GAME.gold >= branch.costs[i];
+
+                        // A defesa tem desenho proprio; o resto usa o do icone,
+                        // e quem nao tem icone cai no no simples.
+                        if (branch.id == SKILL_DEFENSE && branch.icon)
+                            drawDefenseStatusNode(at, radius, bought, buyable,
+                                branch.costs[i], *branch.icon);
+                        else if (branch.icon)
+                            drawImageStatusNode(at, radius, bought, buyable,
+                                branch.costs[i], *branch.icon);
+                        else
+                            drawStatusNode(at, radius, bought, buyable,
+                                branch.costs[i], 0);
+                    }
                 }
 
                 // ---------------- TOOLTIP DO NO SOB O CURSOR ----------------
@@ -5086,30 +5292,16 @@ int main() {
                     const Vector2 cursor = GetMousePosition();
                     const float nodeRadius = statusNodeRadius * skillTreeZoom;
 
-                    const Vector2* branchNodes[] = {
-                        attackNodes, defenseNodes, movementNodes, weaponsNodes, goldNodes
-                    };
-                    const SkillBranch branchIds[] = {
-                        SKILL_ATTACK, SKILL_DEFENSE, SKILL_MOVEMENT, SKILL_WEAPONS, SKILL_GOLD
-                    };
-                    const int* branchCosts[] = {
-                        statusUpgradeCosts, statusUpgradeCosts, statusUpgradeCosts,
-                        statusUpgradeCosts, goldUpgradeCosts
-                    };
-                    // nivel atual de cada ramo; -1 no de armas, que nao e comprável
-                    const int branchLevels[] = {
-                        player.attackLevel, player.defenseLevel, player.movementLevel,
-                        -1, player.goldLevel
-                    };
-                    const int branchCount = 5;
-
                     int hoveredBranch = -1;
                     int hoveredNode = -1;
 
-                    for (int b = 0; b < branchCount && hoveredBranch < 0; b++) {
-                        for (int i = 0; i < SKILL_NODES_PER_BRANCH; i++) {
+                    for (int b = 0; b < skillBranchCount && hoveredBranch < 0; b++) {
+                        const int nodes = skillBranchNodes(skillBranches[b]);
+
+                        for (int i = 0; i < nodes; i++) {
                             if (CheckCollisionPointCircle(cursor,
-                                    skillTreeToScreen(branchNodes[b][i]), nodeRadius)) {
+                                    skillTreeToScreen(skillNodePosition(skillBranches[b], i)),
+                                    nodeRadius)) {
                                 hoveredBranch = b;
                                 hoveredNode = i;
                                 break;
@@ -5118,9 +5310,13 @@ int main() {
                     }
 
                     if (hoveredBranch >= 0) {
-                        SkillBranch branch = branchIds[hoveredBranch];
-                        int branchLevel = branchLevels[hoveredBranch];
-                        int cost = branchCosts[hoveredBranch][hoveredNode];
+                        const SkillBranchInfo& hovered = skillBranches[hoveredBranch];
+
+                        SkillBranch branch = hovered.id;
+                        // -1 no ramo de armas, que nao e compravel: assim
+                        // nenhum no dele aparece como comprado nem clicavel.
+                        int branchLevel = hovered.level ? *hovered.level : -1;
+                        int cost = hovered.costs[hoveredNode];
 
                         const char* title = getSkillName(branch, hoveredNode);
                         // O ramo de movimento tem ganho diferente por no, entao
@@ -5873,7 +6069,7 @@ int main() {
 
                 const Vector2 cardCursor = GetMousePosition();
 
-                for (int slot = 0; slot < 3; slot++) {
+                for (int slot = 0; slot < GAME.run.choiceCount; slot++) {
                     const int choice = GAME.run.choices[slot];
 
                     if (choice < 0)

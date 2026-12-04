@@ -169,6 +169,12 @@ struct PlayerRunStats {
 // ---------------------------------------------------------------------------
 //  ESTADO DE XP E NIVEL DA RUN
 // ---------------------------------------------------------------------------
+// Quantas cartas a tela de melhoria mostra sem o ramo ESCOLHA, e o teto com
+// ele todo comprado. Mais que cinco nao cabe em 1280 de largura com texto
+// legivel dentro de cada carta.
+inline constexpr int levelUpBaseCards = 3;
+inline constexpr int levelUpMaxCards  = 5;
+
 struct RunProgress {
     std::vector<XpOrb> orbs;
 
@@ -189,7 +195,11 @@ struct RunProgress {
     float effectTimer = 0.0f;
 
     // As 3 opcoes sorteadas, como indices da tabela UPGRADES. -1 = vazio.
-    int choices[3] = { -1, -1, -1 };
+    // Cartas da tela de melhoria. Cabem ate levelUpMaxCards porque o ramo
+    // ESCOLHA da arvore acrescenta cartas; quantas valem de verdade esta em
+    // choiceCount, e as sobrando ficam em -1.
+    int choices[levelUpMaxCards] = { -1, -1, -1, -1, -1 };
+    int choiceCount = 3;
 
     // Qual das 3 cartas esta marcada (0..2), ou -1 se nenhuma. O clique na
     // carta so marca; quem aplica a melhoria e o botao de confirmar.
@@ -458,7 +468,8 @@ int grantXp(RunProgress& run, int amount);
 bool isUpgradeAvailable(int id, const PlayerRunStats& stats, const RunProgress& run);
 
 // Sorteia 3 melhorias DISTINTAS entre as disponiveis e zera a marcacao.
-void rollUpgradeChoices(RunProgress& run, const PlayerRunStats& stats, std::mt19937& gen);
+void rollUpgradeChoices(RunProgress& run, const PlayerRunStats& stats,
+                        std::mt19937& gen, int cardCount);
 
 // Linha de estado da carta, mostrada no rodape dela no lugar do antigo
 // "ja pego Nx". Em vez de contar quantas vezes a melhoria foi pega, mostra o

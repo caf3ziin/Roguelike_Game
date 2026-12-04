@@ -286,7 +286,13 @@ bool isUpgradeAvailable(int id, const PlayerRunStats& stats, const RunProgress& 
     return true;
 }
 
-void rollUpgradeChoices(RunProgress& run, const PlayerRunStats& stats, mt19937& gen) {
+void rollUpgradeChoices(RunProgress& run, const PlayerRunStats& stats,
+                        mt19937& gen, int cardCount) {
+    if (cardCount < 1) cardCount = 1;
+    if (cardCount > levelUpMaxCards) cardCount = levelUpMaxCards;
+
+    run.choiceCount = cardCount;
+
     int pool[UPGRADE_COUNT];
     int poolSize = 0;
 
@@ -295,7 +301,13 @@ void rollUpgradeChoices(RunProgress& run, const PlayerRunStats& stats, mt19937& 
             pool[poolSize++] = id;
     }
 
-    for (int slot = 0; slot < 3; slot++) {
+    for (int slot = 0; slot < levelUpMaxCards; slot++) {
+        // Alem das cartas pedidas, o resto fica vazio.
+        if (slot >= cardCount) {
+            run.choices[slot] = -1;
+            continue;
+        }
+
         // As tres melhorias sem teto garantem poolSize >= 3. A guarda fica de
         // pe mesmo assim: se um dia alguem puser teto nelas, a tela mostra
         // menos cartas em vez de ler lixo do vetor.

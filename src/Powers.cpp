@@ -63,7 +63,8 @@ bool isPowerAvailable(int id, const PowerRuntime& powers) {
     return powers.hasFreeSlot();
 }
 
-int rollPowerChoices(const PowerRuntime& powers, int choices[3], unsigned int& randomState) {
+int rollPowerChoices(const PowerRuntime& powers, int* choices, int cardCount,
+                     unsigned int& randomState) {
     int pool[POWER_COUNT];
     int poolSize = 0;
 
@@ -73,7 +74,7 @@ int rollPowerChoices(const PowerRuntime& powers, int choices[3], unsigned int& r
 
     int filled = 0;
 
-    for (int slot = 0; slot < 3; slot++) {
+    for (int slot = 0; slot < cardCount; slot++) {
         if (poolSize == 0) {
             choices[slot] = -1;
             continue;

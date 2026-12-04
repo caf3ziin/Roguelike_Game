@@ -157,7 +157,8 @@ bool isPowerAvailable(int id, const PowerRuntime& powers);
 // lugares que sobrarem. Devolve quantas entraram: ZERO significa que nao ha
 // poder nenhum a oferecer (slots cheios e tudo no maximo), e ai quem chama
 // volta para as cartas de status.
-int rollPowerChoices(const PowerRuntime& powers, int choices[3], unsigned int& randomState);
+int rollPowerChoices(const PowerRuntime& powers, int* choices, int cardCount,
+                     unsigned int& randomState);
 
 // Sobe o poder um nivel (ou o cria no nivel 1). Ignora o pedido se o poder ja
 // esta no maximo ou se nao ha slot livre para um poder novo.

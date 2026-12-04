@@ -5,80 +5,86 @@
 // Tabelas de texto. Para editar uma descricao, mexa so aqui.
 // Lembrete: nada de acento (fonte padrao da raylib = so ASCII).
 // O %d das descricoes e preenchido com as constantes de balanceamento do main.
+//
+// As tabelas tem SKILL_MAX_NODES linhas, mas cada ramo so usa as primeiras
+// getSkillNodeCount(ramo) - as linhas sobrando ficam como nullptr e nunca sao
+// lidas, porque toda leitura passa pela checagem de tamanho.
 // -----------------------------------------------------------------------------
 
-static const char* attackNames[SKILL_NODES_PER_BRANCH] = {
-    "ATAQUE I",
-    "ATAQUE II",
-    "ATAQUE III"
+// Quantos nos cada ramo tem. A ordem bate com o enum SkillBranch.
+static const int branchNodeCount[SKILL_BRANCH_COUNT] = {
+    6,   // ataque
+    6,   // defesa
+    6,   // movimento
+    3,   // armas (ainda placeholder, nao compravel)
+    6,   // ouro
+    6,   // vitalidade
+    4,   // experiencia
+    2,   // escolha
+    1    // segunda chance
 };
 
-static const char* attackDescriptions[SKILL_NODES_PER_BRANCH] = {
-    "+%d de dano em cada tiro",
-    "+%d de dano em cada tiro",
-    "+%d de dano em cada tiro"
+int getSkillNodeCount(SkillBranch branch) {
+    if (branch < 0 || branch >= SKILL_BRANCH_COUNT)
+        return 0;
+
+    return branchNodeCount[branch];
+}
+
+static const char* attackNames[SKILL_MAX_NODES] = {
+    "ATAQUE I", "ATAQUE II", "ATAQUE III", "ATAQUE IV", "ATAQUE V", "ATAQUE VI"
 };
 
-static const char* defenseNames[SKILL_NODES_PER_BRANCH] = {
-    "DEFESA I",
-    "DEFESA II",
-    "DEFESA III"
+static const char* defenseNames[SKILL_MAX_NODES] = {
+    "DEFESA I", "DEFESA II", "DEFESA III", "DEFESA IV", "DEFESA V", "DEFESA VI"
 };
 
-static const char* defenseDescriptions[SKILL_NODES_PER_BRANCH] = {
-    "-%d%% do dano que voce recebe",
-    "-%d%% do dano que voce recebe",
-    "-%d%% do dano que voce recebe"
+static const char* movementNames[SKILL_MAX_NODES] = {
+    "VELOCIDADE I", "VELOCIDADE II", "VELOCIDADE III",
+    "VELOCIDADE IV", "VELOCIDADE V", "VELOCIDADE VI"
 };
 
-static const char* movementNames[SKILL_NODES_PER_BRANCH] = {
-    "VELOCIDADE I",
-    "VELOCIDADE II",
-    "VELOCIDADE III"
+static const char* weaponsNames[SKILL_MAX_NODES] = {
+    "ARMA I", "ARMA II", "ARMA III", nullptr, nullptr, nullptr
 };
 
-static const char* movementDescriptions[SKILL_NODES_PER_BRANCH] = {
-    "+%.1f de velocidade de movimento",
-    "+%.1f de velocidade de movimento",
-    "+%.1f de velocidade de movimento"
+static const char* goldNames[SKILL_MAX_NODES] = {
+    "SORTE", "GANANCIA", "FORTUNA", "COBICA", "USURA", "TESOURO"
 };
 
-static const char* weaponsNames[SKILL_NODES_PER_BRANCH] = {
-    "ARMA I",
-    "ARMA II",
-    "ARMA III"
+static const char* vitalityNames[SKILL_MAX_NODES] = {
+    "VIGOR I", "VIGOR II", "VIGOR III", "VIGOR IV", "VIGOR V", "VIGOR VI"
 };
 
-static const char* weaponsDescriptions[SKILL_NODES_PER_BRANCH] = {
-    "Novas armas ainda nao foram implementadas",
-    "Novas armas ainda nao foram implementadas",
-    "Novas armas ainda nao foram implementadas"
+static const char* experienceNames[SKILL_MAX_NODES] = {
+    "APRENDIZ", "VETERANO", "MESTRE", "LENDA", nullptr, nullptr
 };
 
-static const char* goldNames[SKILL_NODES_PER_BRANCH] = {
-    "SORTE",
-    "GANANCIA",
-    "FORTUNA"
+static const char* choiceNames[SKILL_MAX_NODES] = {
+    "VISAO", "CLARIVIDENCIA", nullptr, nullptr, nullptr, nullptr
 };
 
-static const char* goldDescriptions[SKILL_NODES_PER_BRANCH] = {
-    "+%d%% de chance do inimigo largar ouro",
-    "+%d de ouro em cada drop",
-    "+%d%% de chance e +%d de ouro em cada drop"
+static const char* reviveNames[SKILL_MAX_NODES] = {
+    "SEGUNDA CHANCE", nullptr, nullptr, nullptr, nullptr, nullptr
 };
 
 // -----------------------------------------------------------------------------
 
 const char* getSkillName(SkillBranch branch, int level) {
-    if (level < 0 || level >= SKILL_NODES_PER_BRANCH)
+    if (level < 0 || level >= getSkillNodeCount(branch))
         return "???";
 
     switch (branch) {
-        case SKILL_ATTACK:   return attackNames[level];
-        case SKILL_DEFENSE:  return defenseNames[level];
-        case SKILL_MOVEMENT: return movementNames[level];
-        case SKILL_WEAPONS:  return weaponsNames[level];
-        case SKILL_GOLD:     return goldNames[level];
+        case SKILL_ATTACK:     return attackNames[level];
+        case SKILL_DEFENSE:    return defenseNames[level];
+        case SKILL_MOVEMENT:   return movementNames[level];
+        case SKILL_WEAPONS:    return weaponsNames[level];
+        case SKILL_GOLD:       return goldNames[level];
+        case SKILL_VITALITY:   return vitalityNames[level];
+        case SKILL_EXPERIENCE: return experienceNames[level];
+        case SKILL_CHOICE:     return choiceNames[level];
+        case SKILL_REVIVE:     return reviveNames[level];
+        case SKILL_BRANCH_COUNT: break;
     }
 
     // Sem default no switch de proposito: assim o -Wswitch avisa se um ramo
@@ -87,31 +93,53 @@ const char* getSkillName(SkillBranch branch, int level) {
 }
 
 const char* getSkillDescription(SkillBranch branch, int level, const SkillValues& values) {
-    if (level < 0 || level >= SKILL_NODES_PER_BRANCH)
+    if (level < 0 || level >= getSkillNodeCount(branch))
         return "Descricao indisponivel";
 
     switch (branch) {
         case SKILL_ATTACK:
-            return TextFormat(attackDescriptions[level], values.attackPerLevel);
+            return TextFormat("+%d de dano em cada tiro", values.attackPerLevel);
 
         case SKILL_DEFENSE:
-            return TextFormat(defenseDescriptions[level], values.defensePerLevel);
+            return TextFormat("-%d%% do dano que voce recebe", values.defensePerLevel);
 
         case SKILL_MOVEMENT:
-            return TextFormat(movementDescriptions[level], values.speedPerLevel);
+            return TextFormat("+%.1f de velocidade de movimento", values.speedPerLevel);
 
         case SKILL_WEAPONS:
-            return weaponsDescriptions[level];
+            return "Novas armas ainda nao foram implementadas";
 
         case SKILL_GOLD:
-            // o ultimo no do ramo mexe nas duas coisas ao mesmo tempo
-            if (level == 0)
-                return TextFormat(goldDescriptions[0], values.goldChancePerLevel);
-            if (level == 1)
-                return TextFormat(goldDescriptions[1], values.goldAmountPerLevel);
+            // Os nos se alternam: chance, quantidade, e de tres em tres um que
+            // melhora as duas coisas de uma vez.
+            if (level % 3 == 0)
+                return TextFormat("+%d%% de chance do inimigo largar ouro",
+                    values.goldChancePerLevel);
+            if (level % 3 == 1)
+                return TextFormat("+%d de ouro em cada drop", values.goldAmountPerLevel);
 
-            return TextFormat(goldDescriptions[2],
+            return TextFormat("+%d%% de chance e +%d de ouro em cada drop",
                 values.goldChancePerLevel, values.goldAmountPerLevel);
+
+        case SKILL_VITALITY:
+            return TextFormat("+%d de vida maxima", values.healthPerLevel);
+
+        case SKILL_EXPERIENCE:
+            return TextFormat("+%d%% de experiencia ganha", values.xpPercentPerLevel);
+
+        case SKILL_CHOICE:
+            // Nao te deixa mais forte: te deixa menos refem do sorteio.
+            if (level == 0)
+                return "uma 4a carta em cada tela de melhoria";
+
+            return "uma 5a carta em cada tela de melhoria";
+
+        case SKILL_REVIVE:
+            return TextFormat("ao morrer, levanta uma vez com %d%% da vida",
+                values.revivePercent);
+
+        case SKILL_BRANCH_COUNT:
+            break;
     }
 
     return "Descricao indisponivel";
