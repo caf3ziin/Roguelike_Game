@@ -1,4 +1,4 @@
-#include "pathfinding.h"
+#include "Pathfinding.h"
 
 #include <algorithm>
 #include <cmath>

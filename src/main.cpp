@@ -4,7 +4,7 @@
 #include "skillTreeDescriptions.h"
 #include "worldGeneration.h"
 #include "runProgression.h"   // xp, nivel e melhorias da run
-#include "pathfinding.h"      // A* e linha de visada, para a perseguicao
+#include "Pathfinding.h"      // A* e linha de visada, para a perseguicao
 #include <algorithm>   // sort, para a ordenacao por Y do desenho
 #include <math.h>
 #include <stdio.h>   // sscanf, para ler o settings.txt; remove, para apagar o save
@@ -110,8 +110,13 @@ struct Projectile {
     // sobreposta ao mesmo inimigo no frame seguinte e gasta toda a perfuracao
     // nele, em vez de seguir para o proximo - era por isso que o PERFURANTE
     // nao parecia fazer nada.
-    // 8 cabe folgado: life vale no maximo 1 + o teto do PERFURANTE.
-    unsigned int hitIds[8] = { 0 };
+    //
+    // O tamanho sai do teto do PERFURANTE e nao de um numero escrito a mao:
+    // com o escalonamento das cartas (1, 2, 2 e 5) uma bala passa a atravessar
+    // ate 10 inimigos, e uma lista menor que isso faria a bala voltar a acertar
+    // o primeiro alvo depois de encher - o bug de novo, so que mais tarde.
+    static const int maxHits = pierceTotalMax + 1;
+    unsigned int hitIds[maxHits] = { 0 };
     int hitCount = 0;
 
     bool alreadyHit(unsigned int enemyId) const {
@@ -373,6 +378,12 @@ struct Players : PlayerRunStats {
     float afterimageDistance = 0.0f;   // pixels desde a ultima silhueta solta
     float dashBarFade = 0.0f;          // opacidade da barrinha de dash
 
+    // Brilho de cura tocando sobre o player. Visual puro: nao pausa nada, nao
+    // mexe em stat nenhum e some sozinho ao acabar a animacao.
+    bool healEffectPlaying = false;
+    int healEffectFrame = 0;
+    float healEffectTimer = 0.0f;
+
     // Invulnerabilidade. Ligada pelo dash E por levar dano; e um conceito
     // separado de proposito, para qualquer coisa futura usar o mesmo timer.
     float invulnerableTimer = 0.0f;
@@ -591,6 +602,14 @@ struct EffectsSprites {
     // quadro pelo angulo da direcao da bala.
     Texture2D projectile;
     int projectileFrames = 6;
+
+    // heal_orb.png: 192x32 = 6 quadros de 32x32 (o orbe no chao)
+    Texture2D healOrb;
+    int healOrbFrames = 6;
+
+    // heal_sparkle.png: 96x16 = 6 quadros de 16x16 (o brilho sobre o player)
+    Texture2D healSparkle;
+    int healSparkleFrames = 6;
 };
 EffectsSprites effectsSprites;
 
@@ -966,6 +985,48 @@ int spawnNormalEnemies(vector<Enemy>& enemies, int amount) {
     return spawned;
 }
 
+// Larga um orbe de vida no anel, sempre FORA da tela. Devolve false quando nao
+// achou lugar livre - perto da borda do mapa boa parte do anel cai na agua ou
+// na parede. Quem chama simplesmente tenta de novo no ciclo seguinte, em vez de
+// insistir aqui e travar o frame.
+bool spawnHealthOrb(RunProgress& run) {
+    if ((int)run.healthOrbs.size() >= healthOrbMaxActive)
+        return false;
+
+    uniform_real_distribution<float> ranAngle(0.0f, 2.0f * PI);
+    uniform_real_distribution<float> ranRadius(enemySpawnRingMin, enemySpawnRingMax);
+
+    // Caixa pequena so para o teste de parede: o orbe nao colide com nada, mas
+    // tambem nao pode nascer dentro de uma arvore ou dentro do lago.
+    Collider probe;
+    probe.size = { 20.0f, 20.0f };
+    probe.offset = { 0.0f, 0.0f };
+
+    const int maxAttempts = 40;
+
+    for (int attempt = 0; attempt < maxAttempts; attempt++) {
+        const float angle = ranAngle(gen);
+        const float radius = ranRadius(gen);
+
+        const Vector2 spot = {
+            player.body.position.x + cosf(angle) * radius,
+            player.body.position.y + sinf(angle) * radius
+        };
+
+        if (hitsWall(spot, probe))
+            continue;
+
+        HealthOrb orb;
+        orb.position = spot;
+        orb.timeLeft = healthOrbLifetime;
+
+        run.healthOrbs.push_back(orb);
+        return true;
+    }
+
+    return false;
+}
+
 // Gera os inimigos na volta do personagem.
 // A composicao sai do MESMO sorteio do respawn (rollNormalEnemy), e por isso o
 // inicio da run nao precisa de nenhum caso especial: como o contador de mortes
@@ -978,6 +1039,26 @@ void createEnemies(vector<Enemy> &enemies, int enemiesAmount){
 // Move os inimigos em direção ao player de acordo com sua posição (x, y)
 // OBS: o tamanho do vetor é lido com enemies.size() porque inimigos mortos são
 // removidos do vetor durante a partida (a quantidade não é mais fixa).
+// Cura o player e acende o brilho. Porta unica das curas PONTUAIS (orbe de
+// vida e carta CURATIVO): quem cura passa por aqui e ganha o efeito de graca.
+//
+// Nao vale para a regeneracao passiva nem para o vampirismo: a primeira cura
+// um pouquinho todo frame e deixaria o brilho aceso o tempo todo, e o segundo
+// cura a cada inimigo morto, o que no meio de uma horda daria na mesma.
+void healPlayer(int amount) {
+    if (amount <= 0 || player.healthPoints <= 0)
+        return;   // nao ressuscita quem ja morreu
+
+    player.healthPoints += amount;
+
+    if (player.healthPoints > player.maxHealthPoints)
+        player.healthPoints = player.maxHealthPoints;
+
+    player.healEffectPlaying = true;
+    player.healEffectFrame = 0;
+    player.healEffectTimer = 0.0f;
+}
+
 // Vista do mapa para o A*. Aponta direto para o vetor de tiles, sem copia.
 // Tudo que nao e FLOOR bloqueia, e isso ja inclui arvore, pedra e lago, porque
 // a geracao do mundo carimba os props no grid.
@@ -1489,8 +1570,9 @@ int main() {
     tempbullet.body.collider.offset = { 0, 0 };
     tempbullet.body.collider.size = { 10, 8 };
 
-    const int enemiesAmount = enemyInitialCount;
-    GAME.enemies.resize(enemiesAmount);
+    // Reserva inicial do vetor. A quantidade que a run realmente usa sai da
+    // dificuldade escolhida, no startGame; aqui e so uma folga de memoria.
+    GAME.enemies.reserve(enemyPopulationCap);
 
     // Initialization
     //-------------------------------------------------------------------------------------
@@ -1715,6 +1797,10 @@ int main() {
     effectsSprites.levelUp = LoadTexture("resources/sprites/effects/level_up_burst.png");
     effectsSprites.projectile =
         LoadTexture("resources/sprites/effects/projectile_tracer.png");
+    effectsSprites.healOrb =
+        LoadTexture("resources/sprites/effects/heal_orb.png");
+    effectsSprites.healSparkle =
+        LoadTexture("resources/sprites/effects/heal_sparkle.png");
 
     // Entrega as texturas ao worldGeneration. Precisa vir antes de gerar o
     // mundo: o tamanho de cada prop sai da proporcao do sprite.
@@ -1836,43 +1922,74 @@ int main() {
         { "Mouse",           "Mirar" },
         { "Clique esquerdo", "Atirar (pode segurar)" },
         { "Clique direito",  "Machado (depois de pegar)" },
-        { "ESPACO",          "Dash (atravessa ataques sem dano)" },
+        { "ESPACO ou SHIFT", "Dash (atravessa ataques sem dano)" },
         { "M",               "Mapa" },
         { "ESC",             "Pausar" },
         { "F1",              "Modo debug" },
-        { "F2",              "Trocar a aparencia do personagem" }
+        { "F2",              "Trocar a aparencia do personagem" },
+        { "CTRL + F12",      "Apagar o save (so no menu)" }
     };
 
     static const InstructionLine howToPlayLines[] = {
+        { nullptr, "Ao clicar em JOGAR voce escolhe a dificuldade." },
+        { nullptr, "Ela vale pela run inteira e muda a vida dos" },
+        { nullptr, "inimigos, a agilidade deles e o ouro que largam." },
+        { nullptr, "" },
         { nullptr, "Derrote inimigos para coletar ouro. O ouro NAO" },
         { nullptr, "se perde ao morrer: gaste na arvore de status" },
         { nullptr, "para comecar a proxima run mais forte." },
         { nullptr, "" },
-        { nullptr, "Lobos derrapam antes de saltar. Essa freada e o" },
-        { nullptr, "aviso: use o dash para atravessar o bote." },
+        { nullptr, "Os inimigos nascem em volta de voce, sempre fora" },
+        { nullptr, "da tela, e chegam cada vez mais rapido." }
+    };
+
+    static const InstructionLine enemyLines[] = {
+        { "Zumbi",     "Lento e comum. Bate parado." },
+        { "Esqueleto", "Fraco e rapido. Vem em quantidade." },
+        { "Lobo",      "So depois de 50 mortes. Derrapa e salta." },
+        { "Minotauro", "Chefe, a cada 100 mortes. Nao despawna." },
         { nullptr, "" },
-        { nullptr, "A cada 100 inimigos mortos nasce um minotauro." },
-        { nullptr, "O primeiro deles larga o machado." }
+        { nullptr, "A freada do lobo e o aviso do bote: use o dash" },
+        { nullptr, "para atravessar o salto sem tomar dano." },
+        { nullptr, "" },
+        { nullptr, "O primeiro minotauro larga o machado, que fica" },
+        { nullptr, "no clique direito pelo resto da run." }
     };
 
     static const InstructionLine progressionLines[] = {
-        { nullptr, "Todo inimigo morto larga orbes azuis de" },
-        { nullptr, "experiencia. Chegue perto para atrair e coletar." },
+        { nullptr, "Todo inimigo morto larga orbes de experiencia." },
+        { nullptr, "Chegue perto para atrair e coletar." },
         { nullptr, "" },
         { nullptr, "Ao encher a barra da base da tela voce sobe de" },
-        { nullptr, "nivel e escolhe UMA de tres melhorias. Elas valem" },
-        { nullptr, "so para a run atual e somem quando ela acaba." },
+        { nullptr, "nivel e escolhe UMA de tres melhorias. O rodape" },
+        { nullptr, "da carta mostra o que ela ja rendeu nesta run." },
         { nullptr, "" },
-        { nullptr, "O que nao se perde e o ouro e a arvore de status:" },
-        { nullptr, "essa progressao fica salva entre as runs." }
+        { nullptr, "Algumas se excluem: pegando SMG some a ESCOPETA," },
+        { nullptr, "e vice-versa. As melhorias valem so para a run;" },
+        { nullptr, "o ouro e a arvore de status ficam salvos." }
+    };
+
+    static const InstructionLine itemLines[] = {
+        { nullptr, "De tempos em tempos nasce um ORBE DE VIDA no" },
+        { nullptr, "mapa, sempre fora da tela. Ele cura um quarto da" },
+        { nullptr, "sua vida maxima e pisca antes de sumir." },
+        { nullptr, "" },
+        { nullptr, "No maximo dois ficam no chao ao mesmo tempo, e o" },
+        { nullptr, "proximo so comeca a ser contado quando um sai." },
+        { nullptr, "" },
+        { nullptr, "Nas configuracoes da para desligar os orbes de xp" },
+        { nullptr, "divididos, se o fps cair com muito inimigo na" },
+        { nullptr, "tela." }
     };
 
     const InstructionPage instructionPages[] = {
-        { "CONTROLES",  controlLines,     9 },
-        { "COMO JOGAR", howToPlayLines,   9 },
-        { "PROGRESSAO", progressionLines, 9 }
+        { "CONTROLES",  controlLines,     10 },
+        { "COMO JOGAR", howToPlayLines,   10 },
+        { "INIMIGOS",   enemyLines,       10 },
+        { "PROGRESSAO", progressionLines, 10 },
+        { "ITENS",      itemLines,        10 }
     };
-    const int instructionPageCount = 3;
+    const int instructionPageCount = 5;
     int instructionPage = 0;   // pagina aberta no momento
 
     // Setas de troca de pagina, ladeando o indicador "1/3".
@@ -2233,6 +2350,24 @@ int main() {
             );
         }
 
+        // Brilho de cura, por cima do player. Menor que o de level up: e um
+        // aviso, nao uma comemoracao.
+        if (player.healEffectPlaying) {
+            const float sparkleFrameSize =
+                (float)effectsSprites.healSparkle.height;
+
+            DrawTexturePro(
+                effectsSprites.healSparkle,
+                (Rectangle){ player.healEffectFrame * sparkleFrameSize, 0.0f,
+                             sparkleFrameSize, sparkleFrameSize },
+                (Rectangle){ player.body.position.x, player.body.position.y,
+                             healEffectSize, healEffectSize },
+                (Vector2){ healEffectSize / 2.0f, healEffectSize / 2.0f },
+                0.0f,
+                WHITE
+            );
+        }
+
         if (GAME.debugModeON) {
             DrawRectangleLinesEx(getHitbox(player.body.position, player.body.collider), 2.0f, ORANGE);
             DrawLine(player.body.position.x, player.body.position.y - 60,
@@ -2265,6 +2400,15 @@ int main() {
         // Primeira leva so depois do intervalo cheio: a run comeca com os
         // inimigos iniciais e da um respiro antes da horda engrossar.
         GAME.spawnTimer = enemySpawnInterval(0, 0.0f);
+
+        // Primeiro orbe de vida sorteado como todos os outros. O reset do
+        // RunProgress zera a lista; o relogio e sorteado aqui, que e onde mora
+        // o gerador.
+        {
+            uniform_real_distribution<float> ranFirstOrb(
+                healthOrbSpawnMin, healthOrbSpawnMax);
+            GAME.run.healthOrbTimer = ranFirstOrb(gen);
+        }
 
         // ---------------- RESET DA PROGRESSAO DA RUN ----------------
         // Toda run comeca no nivel 1, sem xp e sem nenhuma melhoria de nivel.
@@ -2306,6 +2450,9 @@ int main() {
         player.dashBarFade = 0.0f;
         player.deathTimer = 0.0f;
         player.deathHoldTimer = 0.0f;
+        player.healEffectPlaying = false;   // senao a run nova comeca brilhando
+        player.healEffectFrame = 0;
+        player.healEffectTimer = 0.0f;
         setPlayerAnimation(PLAYER_IDLE);
         player.currentFrame = 0;
         player.frameTimer = 0.0f;
@@ -2321,7 +2468,10 @@ int main() {
         generateWorld(worldProps, tiles, worldConfig, seed);
 
         GAME.enemies.clear();
-        createEnemies(GAME.enemies, enemiesAmount);
+        // Quantos ja estao no mapa quando a run comeca: sai da dificuldade.
+        // Com o spawn em anel eles nascem TODOS em volta do player, entao este
+        // numero e o peso dos primeiros segundos.
+        createEnemies(GAME.enemies, DIFFICULTIES[GAME.difficulty].initialEnemies);
 
         StopMusicStream(menuMusic);
         PlayMusicStream(gameMusic);
@@ -2931,6 +3081,23 @@ int main() {
             // escolher antes de poder pausar de novo.
         }
 
+        // ---------------- BRILHO DE CURA ----------------
+        // Toca uma vez e para. Em tempo real, como o de level up, e sem travar
+        // nada: e so um aviso visual de que a vida subiu.
+        if (player.healEffectPlaying) {
+            player.healEffectTimer += GetFrameTime();
+
+            if (player.healEffectTimer >= healEffectFrameDuration) {
+                player.healEffectTimer -= healEffectFrameDuration;
+                player.healEffectFrame++;
+
+                if (player.healEffectFrame >= effectsSprites.healSparkleFrames) {
+                    player.healEffectPlaying = false;
+                    player.healEffectFrame = 0;
+                }
+            }
+        }
+
         // ---------------- EFEITO DE LEVEL UP ----------------
         // Roda em TEMPO REAL e com o jogo seguindo normalmente: o player ainda
         // anda, atira e pode levar dano enquanto o brilho toca. So quando a
@@ -2975,7 +3142,18 @@ int main() {
             // antes de escolher leria levelUpChoices[-1].
             if (GAME.run.selected >= 0 &&
                 CheckCollisionPointRec(cardCursor, levelUpConfirmButton)) {
-                applyUpgrade(GAME.run.choices[GAME.run.selected], player, GAME.run);
+                const int chosenUpgrade = GAME.run.choices[GAME.run.selected];
+
+                applyUpgrade(chosenUpgrade, player, GAME.run);
+
+                // CURATIVO e cura pontual, entao acende o brilho igual ao orbe.
+                // O applyUpgrade e quem soma a vida (ele respeita o teto), e
+                // aqui so liga o efeito - chamar o healPlayer curaria de novo.
+                if (chosenUpgrade == UP_HEAL) {
+                    player.healEffectPlaying = true;
+                    player.healEffectFrame = 0;
+                    player.healEffectTimer = 0.0f;
+                }
 
                 // O applyUpgrade mexe no stats.speed; quem anda e o corpo,
                 // que e do Players e nao da progressao. Sincroniza aqui.
@@ -3715,6 +3893,79 @@ int main() {
                     }
                 }
 
+                // ---------------- ORBES DE VIDA NO CHAO ----------------
+                // Mesma mecanica do ouro. A diferenca e o relogio: cada um tem
+                // um tempo de vida, senao um orbe largado no meio do mato
+                // travaria uma das duas vagas pelo resto da run.
+                for (int i = (int)GAME.run.healthOrbs.size() - 1; i >= 0; i--) {
+                    HealthOrb& orb = GAME.run.healthOrbs[i];
+
+                    orb.bobTimer += getWorldDeltaTime();
+                    orb.timeLeft -= getWorldDeltaTime();
+
+                    orb.frameTimer += getWorldDeltaTime();
+                    if (orb.frameTimer >= healthOrbFrameDuration) {
+                        orb.frameTimer = 0.0f;
+                        orb.frame = (orb.frame + 1) % effectsSprites.healOrbFrames;
+                    }
+
+                    float distance = Vector2Distance(orb.position, playerCenter);
+                    bool collected = distance <= healthOrbPickupRadius;
+
+                    if (!collected &&
+                        distance <= healthOrbMagnetRadius * player.magnetScale) {
+                        if (orb.pullSpeed < healthOrbPullSpeedStart)
+                            orb.pullSpeed = healthOrbPullSpeedStart;
+
+                        orb.pullSpeed += healthOrbPullAcceleration * getWorldDeltaTime();
+
+                        float step = orb.pullSpeed * getWorldDeltaTime();
+
+                        if (step >= distance) {
+                            collected = true;
+                        } else {
+                            Vector2 toPlayer = Vector2Normalize(
+                                Vector2Subtract(playerCenter, orb.position));
+                            orb.position =
+                                Vector2Add(orb.position, Vector2Scale(toPlayer, step));
+                        }
+                    } else if (!collected) {
+                        orb.pullSpeed = 0.0f;
+                    }
+
+                    if (collected) {
+                        // Cura uma FATIA da vida maxima: com VITALIDADE a vida
+                        // cresce, e um numero fixo iria perdendo importancia.
+                        // Minimo 1 para nunca virar um orbe que nao cura nada.
+                        int healed =
+                            (int)(player.maxHealthPoints * healthOrbHealFraction);
+                        if (healed < 1)
+                            healed = 1;
+
+                        healPlayer(healed);
+                        GAME.run.healthOrbs.erase(GAME.run.healthOrbs.begin() + i);
+                        continue;
+                    }
+
+                    if (orb.timeLeft <= 0.0f)
+                        GAME.run.healthOrbs.erase(GAME.run.healthOrbs.begin() + i);
+                }
+
+                // Relogio do proximo orbe. So conta quando ha vaga: com os dois
+                // no chao o relogio congela, e o proximo so comeca a ser contado
+                // depois que um deles sair.
+                if ((int)GAME.run.healthOrbs.size() < healthOrbMaxActive) {
+                    GAME.run.healthOrbTimer -= getWorldDeltaTime();
+
+                    if (GAME.run.healthOrbTimer <= 0.0f) {
+                        spawnHealthOrb(GAME.run);
+
+                        uniform_real_distribution<float> ranDelay(
+                            healthOrbSpawnMin, healthOrbSpawnMax);
+                        GAME.run.healthOrbTimer = ranDelay(gen);
+                    }
+                }
+
                 // ---------------- XP NO CHAO ----------------
                 // Mesma mecanica do ouro, com ima um pouco maior e puxada mais
                 // forte, porque orbe de xp aparece muito mais.
@@ -4321,6 +4572,40 @@ int main() {
                         GAME.gameState == SETTINGS || GAME.gameState == LEVEL_UP ||
                         GAME.gameState == PLAYER_DYING || GAME.gameState == GAME_OVER;
 
+                    // ---- ORBES DE VIDA NO CHAO ----
+                    // Desenhados junto com o chao, embaixo das entidades, para
+                    // nao aparecerem por cima de quem passa na frente deles.
+                    if (drawEntities) {
+                        const float healOrbFrameSize =
+                            (float)effectsSprites.healOrb.height;
+
+                        for (const HealthOrb& orb : GAME.run.healthOrbs) {
+                            // Balancinho vertical, igual ao do ouro.
+                            const float bob = sinf(orb.bobTimer * 3.0f) * 3.0f;
+
+                            // Pisca nos ultimos segundos, avisando que vai
+                            // sumir - senao o orbe evapora sem explicacao.
+                            float alpha = 1.0f;
+
+                            if (orb.timeLeft < 5.0f) {
+                                const bool visibleBlink =
+                                    fmodf(orb.timeLeft, 0.5f) > 0.25f;
+                                alpha = visibleBlink ? 1.0f : 0.35f;
+                            }
+
+                            DrawTexturePro(
+                                effectsSprites.healOrb,
+                                (Rectangle){ orb.frame * healOrbFrameSize, 0.0f,
+                                             healOrbFrameSize, healOrbFrameSize },
+                                (Rectangle){ orb.position.x, orb.position.y + bob,
+                                             healthOrbDrawSize, healthOrbDrawSize },
+                                (Vector2){ healthOrbDrawSize / 2.0f,
+                                           healthOrbDrawSize / 2.0f },
+                                0.0f,
+                                Fade(WHITE, alpha));
+                        }
+                    }
+
                     // ---- OURO NO CHAO (PLACEHOLDER: quadrado amarelo) ----
                     // Tambem e chao: fica embaixo das entidades.
                     // Trocar este bloco por um DrawTexturePro quando o sprite existir.
@@ -4804,13 +5089,26 @@ int main() {
                             (int)card.y + 136, 18, LIGHTGRAY);
                     }
 
-                    // Quantas vezes esta melhoria ja foi pega nesta run, para o
-                    // player saber o que esta empilhando.
-                    if (GAME.run.upgradeTaken[choice] > 0) {
-                        const char* stack = TextFormat("ja pego %dx", GAME.run.upgradeTaken[choice]);
-                        DrawText(stack,
-                            (int)(card.x + card.width / 2.0f) - MeasureText(stack, 16) / 2,
-                            (int)(card.y + card.height) - 40, 16, Fade(WHITE, 0.6f));
+                    // O que esta melhoria ja rendeu, no rodape da carta. Quem
+                    // monta o texto e o runProgression, porque o numero de cada
+                    // uma sai da mesma tabela que define o efeito dela.
+                    char status[64] = { 0 };
+
+                    if (upgradeStatusLine(choice, player, GAME.run,
+                                          status, (int)sizeof(status))) {
+                        // Cai para 14 se nao couber: os textos foram escritos
+                        // para caber em 16, mas um numero grande (+144% de
+                        // alcance) pode estourar, e cortar seria pior.
+                        int statusSize = 16;
+
+                        if (MeasureText(status, statusSize) > (int)card.width - 24)
+                            statusSize = 14;
+
+                        DrawText(status,
+                            (int)(card.x + card.width / 2.0f) -
+                                MeasureText(status, statusSize) / 2,
+                            (int)(card.y + card.height) - 40, statusSize,
+                            Fade(WHITE, 0.6f));
                     }
                 }
 
@@ -5074,6 +5372,8 @@ int main() {
     UnloadTexture(effectsSprites.dashTrail);
     UnloadTexture(effectsSprites.levelUp);
     UnloadTexture(effectsSprites.projectile);
+    UnloadTexture(effectsSprites.healOrb);
+    UnloadTexture(effectsSprites.healSparkle);
 
     // O lobo nao tem Dead.png: wolfSprites.dead aponta para a MESMA textura do
     // idle. Descarregar os dois daria UnloadTexture duas vezes no mesmo id.

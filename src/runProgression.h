@@ -51,6 +51,11 @@ struct DifficultySettings {
     float chaseRangeScale;     // o quanto alem da tela ele ja vem atras
 
     int goldValueBonus;        // soma no minimo e no maximo de cada drop
+
+    // Quantos inimigos ja estao no mapa quando a run comeca. Com o spawn em
+    // anel eles nascem TODOS em volta do player, entao este numero e o peso da
+    // primeira meia duzia de segundos - e por isso que ele e por dificuldade.
+    int initialEnemies;
 };
 
 extern const DifficultySettings DIFFICULTIES[DIFFICULTY_COUNT];
@@ -86,6 +91,22 @@ struct XpOrb {
 };
 
 struct XpReward { int min; int max; };
+
+// ---------------------------------------------------------------------------
+//  ORBE DE VIDA
+// ---------------------------------------------------------------------------
+// Cura largada no mapa de tempos em tempos. Nasce FORA DA TELA, no mesmo anel
+// dos inimigos: assim ela nunca aparece do nada na frente do player, mas fica
+// perto o bastante para ser achada andando - num mapa de 5024px, um orbe solto
+// em qualquer canto seria um orbe que ninguem acha.
+struct HealthOrb {
+    Vector2 position = { 0, 0 };
+    float bobTimer = 0.0f;     // balancinho vertical, puramente visual
+    float pullSpeed = 0.0f;    // velocidade da atracao, como no ouro e no xp
+    float timeLeft = 0.0f;     // some sozinho: senao um orbe no mato travaria
+    int frame = 0;             // uma das duas vagas para sempre
+    float frameTimer = 0.0f;
+};
 
 struct Upgrade {
     const char* name;
@@ -150,6 +171,11 @@ struct PlayerRunStats {
 // ---------------------------------------------------------------------------
 struct RunProgress {
     std::vector<XpOrb> orbs;
+
+    // Orbes de vida no chao, no maximo healthOrbMaxActive ao mesmo tempo, e o
+    // relogio ate o proximo nascer.
+    std::vector<HealthOrb> healthOrbs;
+    float healthOrbTimer = 0.0f;
 
     int level = 1;
     int xp = 0;                // xp acumulado rumo ao proximo nivel
@@ -227,6 +253,17 @@ inline constexpr float skeletonChanceMax    = 0.40f;
 // talo, que com a tela cheia de inimigo cura muito mais que isso.
 inline constexpr float healthRegenPerStack = 0.5f;
 
+// Quanto cada carta de PERFURANTE acrescenta, na ordem em que sao pegas: a
+// primeira vale 1 inimigo a mais, a segunda 2, a terceira 2 e a quarta 5.
+// Carta que escala assim premia quem aposta no ramo em vez de dar sempre o
+// mesmo pouquinho - e o salto da ultima e o que faz valer chegar la.
+inline constexpr int pierceGainPerCard[] = { 1, 2, 2, 5 };
+inline constexpr int pierceCardCount =
+    (int)(sizeof(pierceGainPerCard) / sizeof(pierceGainPerCard[0]));
+
+// Soma de todos os ganhos: e o teto de inimigos que UMA bala atravessa.
+inline constexpr int pierceTotalMax = 1 + 2 + 2 + 5;
+
 // Quanto cada carta de +ALCANCE multiplica o alcance do tiro. Composto, entao
 // as quatro cartas juntas levam os 420px base para ~1025 - mais que o dobro,
 // e ainda bem abaixo dos 3000 de antes.
@@ -259,10 +296,8 @@ inline constexpr float enemyDespawnRadius = 1600.0f;
 // por frame, e o dobro disso ja apareceria no fps.
 inline constexpr int enemyPopulationCap = 150;
 
-// Quantos nascem quando a run comeca. Baixo de proposito: com o spawn em anel
-// eles nascem TODOS em volta do player, e os 50 de antes (que se espalhavam
-// pelo mapa inteiro) viravam uma parede convergindo no segundo zero.
-inline constexpr int enemyInitialCount = 18;
+// Quantos nascem quando a run comeca: agora sai da dificuldade escolhida
+// (campo initialEnemies da tabela DIFFICULTIES).
 
 // ---- LEVAS POR TEMPO ----
 // A pressao cresce com a run: as levas vem mais seguidas e maiores.
@@ -275,6 +310,30 @@ inline constexpr int   enemySpawnBatchMax      = 4;
 // populacao a cada leva de mortes; com as levas por tempo fazendo a escalada,
 // 1 por morte so repoe o que saiu.
 inline constexpr int enemiesPerKill = 1;
+
+// ---- ORBE DE VIDA ----
+// No maximo dois no chao ao mesmo tempo, nascendo em intervalos sorteados.
+inline constexpr int   healthOrbMaxActive   = 2;
+inline constexpr float healthOrbSpawnMin    = 12.0f;   // segundos entre um e o proximo
+inline constexpr float healthOrbSpawnMax    = 25.0f;
+inline constexpr float healthOrbLifetime    = 40.0f;   // depois disso some sozinho
+
+// Cura uma FATIA da vida maxima, e nao um numero fixo: com VITALIDADE a vida
+// maxima cresce, e um valor fixo iria encolhendo de importancia ate virar nada.
+inline constexpr float healthOrbHealFraction = 0.25f;
+
+inline constexpr float healthOrbMagnetRadius = 110.0f;
+inline constexpr float healthOrbPickupRadius = 22.0f;
+inline constexpr float healthOrbPullSpeedStart   = 70.0f;
+inline constexpr float healthOrbPullAcceleration = 900.0f;
+inline constexpr float healthOrbFrameDuration    = 0.12f;
+inline constexpr float healthOrbDrawSize         = 32.0f;
+
+// Brilho de cura sobre o player. Aparece na cura PONTUAL (orbe e CURATIVO) e
+// nao na regeneracao passiva: aquela cura um pouquinho todo frame, e o brilho
+// ficaria aceso o tempo todo em vez de avisar alguma coisa.
+inline constexpr float healEffectFrameDuration = 0.07f;
+inline constexpr float healEffectSize          = 72.0f;
 
 // Quanto a animacao de ATAQUE e acelerada em relacao as outras do mesmo
 // inimigo. Abaixo de 1 o golpe sai antes, e acertar o player fica mais facil.
@@ -348,6 +407,20 @@ bool isUpgradeAvailable(int id, const PlayerRunStats& stats, const RunProgress& 
 
 // Sorteia 3 melhorias DISTINTAS entre as disponiveis e zera a marcacao.
 void rollUpgradeChoices(RunProgress& run, const PlayerRunStats& stats, std::mt19937& gen);
+
+// Linha de estado da carta, mostrada no rodape dela no lugar do antigo
+// "ja pego Nx". Em vez de contar quantas vezes a melhoria foi pega, mostra o
+// que ela ja rendeu - que e a pergunta que o player realmente faz na hora de
+// escolher: "quanto eu ja tenho disso?".
+//
+// Escreve em `out` em vez de devolver um ponteiro porque o TextFormat da raylib
+// gira um anel de buffers internos: o texto de uma chamada some depois de umas
+// poucas chamadas seguintes, e sao tres cartas desenhadas no mesmo frame.
+//
+// Devolve false quando nao ha nada a mostrar (melhoria ainda nao pega, ou sem
+// numero que valha a pena); nesse caso `out` recebe string vazia.
+bool upgradeStatusLine(int id, const PlayerRunStats& stats,
+                       const RunProgress& run, char* out, int outSize);
 
 // Aplica a melhoria e conta que ela foi pega.
 // Nao mexe em body.speed: quem chama sincroniza, porque o corpo que anda e do

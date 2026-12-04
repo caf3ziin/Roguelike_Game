@@ -1,7 +1,8 @@
 #include "runProgression.h"
 
 #include "raymath.h"   // Clamp
-#include <math.h>      // powf, fmaxf
+#include <math.h>      // powf, fmaxf, roundf
+#include <stdio.h>     // snprintf, para montar a linha de estado da carta
 
 using namespace std;
 
@@ -23,7 +24,7 @@ const Upgrade UPGRADES[UPGRADE_COUNT] = {
     { "COBICA",       "+40% no raio de coleta",             4 },
     { "CURATIVO",     "recupera 40 de vida",                0 },
     { "ESCOPETA",     "+1 projetil por disparo",            4, UP_SMG },
-    { "PERFURANTE",   "a bala atravessa +1 inimigo",        4 },
+    { "PERFURANTE",   "a bala atravessa mais inimigos",     4 },
     { "INVESTIDA",    "o dash fere quem for atravessado",   3 },
     { "VAMPIRISMO",   "+2 de vida por inimigo morto",       5 },
     { "SMG",          "dispara 2x mais rapido, metade do dano", 1, UP_MULTISHOT },
@@ -47,7 +48,8 @@ const DifficultySettings DIFFICULTIES[DIFFICULTY_COUNT] = {
         1.00f,   // velocidade
         1.00f,   // animacao
         1.00f,   // alcance de perseguicao
-        -1       // ouro: larga 1 a 2 em vez de 1 a 3
+        -1,      // ouro: larga 1 a 2 em vez de 1 a 3
+        8        // inimigos no comeco da run
     },
     {
         "NORMAL",
@@ -57,7 +59,8 @@ const DifficultySettings DIFFICULTIES[DIFFICULTY_COUNT] = {
         1.00f,
         1.00f,
         1.00f,
-        0
+        0,
+        12
     },
     {
         "DIFICIL",
@@ -67,7 +70,8 @@ const DifficultySettings DIFFICULTIES[DIFFICULTY_COUNT] = {
         1.15f,   // andar
         0.85f,   // animacao mais curta: o golpe sai antes
         1.30f,   // comecam a perseguir de fora da tela
-        +1       // ouro: larga 2 a 4
+        +1,      // ouro: larga 2 a 4
+        18       // a quantidade que antes valia para os tres modos
     },
 };
 
@@ -291,6 +295,113 @@ void rollUpgradeChoices(RunProgress& run, const PlayerRunStats& stats, mt19937& 
     run.selected = -1;   // cada tela comeca sem nada marcado
 }
 
+bool upgradeStatusLine(int id, const PlayerRunStats& stats,
+                       const RunProgress& run, char* out, int outSize) {
+    if (!out || outSize <= 0)
+        return false;
+
+    out[0] = '\0';
+
+    if (id < 0 || id >= UPGRADE_COUNT)
+        return false;
+
+    const int taken = run.upgradeTaken[id];
+
+    // Os valores de fabrica, para medir o quanto ja se andou a partir deles.
+    // Tirados de um struct novo em vez de numeros repetidos aqui: mexer no
+    // padrao conserta esta conta junto.
+    const PlayerRunStats base;
+
+    // A vida maxima e a unica que aparece desde a PRIMEIRA vez que a carta sai:
+    // ali o numero nao e "o que ja rendeu", e o patamar em que o player esta, e
+    // ele serve para decidir mesmo antes de pegar a primeira.
+    if (id == UP_MAX_HEALTH) {
+        snprintf(out, outSize, "vida maxima: %d", stats.maxHealthPoints);
+        return true;
+    }
+
+    // Daqui para baixo, carta nunca pega nao tem o que mostrar.
+    if (taken <= 0)
+        return false;
+
+    switch (id) {
+        case UP_DAMAGE:
+            snprintf(out, outSize, "+%d de dano no total", stats.attackPower - base.attackPower);
+            break;
+
+        case UP_DEFENSE:
+            // A defesa nasce em zero, entao o valor atual JA e o adicional.
+            snprintf(out, outSize, "defesa atual: %d", stats.defense);
+            break;
+
+        case UP_SPEED:
+            snprintf(out, outSize, "+%.1f de velocidade", stats.speed - base.speed);
+            break;
+
+        case UP_FIRE_RATE: {
+            // Cada carta corta 15% do intervalo, e os cortes se compoem: duas
+            // nao dao 30%, dao 27,75%. A conta sai do numero de cartas, e nao
+            // do attackDelay atual, porque o SMG tambem mexe nele - misturar os
+            // dois faria a carta levar credito pelo corte do outro.
+            const float remaining = powf(0.85f, (float)taken);
+            snprintf(out, outSize, "ja dispara %d%% mais rapido",
+                     (int)roundf((1.0f - remaining) * 100.0f));
+            break;
+        }
+
+        case UP_DASH_COOLDOWN:
+            snprintf(out, outSize, "-%.1fs no cooldown do dash",
+                     base.dashCooldown - stats.dashCooldown);
+            break;
+
+        case UP_MAGNET:
+            snprintf(out, outSize, "+%d%% de raio de coleta",
+                     (int)roundf((stats.magnetScale - base.magnetScale) * 100.0f));
+            break;
+
+        case UP_DASH_DAMAGE:
+            // A unica que olha para FRENTE: quanto a PROXIMA carta acrescenta
+            // em cima do que o dash ja da. Como esta linha so aparece depois da
+            // primeira, o dano atual nunca e zero e a divisao e sempre valida.
+            if (stats.dashDamage > 0)
+                snprintf(out, outSize, "pegar de novo: +%d%% de dano",
+                         (int)roundf(25.0f / (float)stats.dashDamage * 100.0f));
+            else
+                snprintf(out, outSize, "o dash passa a ferir");
+            break;
+
+        case UP_PIERCE:
+            // Com os ganhos escalonados, "ja pego 2x" nao diz mais nada: o que
+            // importa e quantos inimigos a bala atravessa agora.
+            snprintf(out, outSize, "a bala atravessa %d", stats.projectilePierce);
+            break;
+
+        case UP_LIFESTEAL:
+            // No codigo a cura e por inimigo MORTO, e nao por acerto: assim o
+            // perfurante nao multiplicaria a cura num tiro so.
+            snprintf(out, outSize, "+%d de vida por morte", stats.lifeSteal);
+            break;
+
+        case UP_REGEN:
+            snprintf(out, outSize, "+%.1f de vida por segundo", stats.healthRegen);
+            break;
+
+        case UP_RANGE:
+            snprintf(out, outSize, "+%d%% de alcance",
+                     (int)roundf((stats.projectileRange / base.projectileRange - 1.0f)
+                                 * 100.0f));
+            break;
+
+        default:
+            // Melhoria sem numero que valha a pena (CURATIVO, ESCOPETA,
+            // PERFURANTE, SMG): volta a contagem de sempre.
+            snprintf(out, outSize, "ja pego %dx", taken);
+            break;
+    }
+
+    return out[0] != '\0';
+}
+
 void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run) {
     switch (id) {
         case UP_DAMAGE:
@@ -335,9 +446,17 @@ void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run) {
             stats.projectileCount++;
             break;
 
-        case UP_PIERCE:
-            stats.projectilePierce++;
+        case UP_PIERCE: {
+            // O ganho depende de QUANTAS ja foram pegas: a tabela e lida pelo
+            // numero de cartas anteriores. O run.upgradeTaken[] so e somado no
+            // fim desta funcao, entao aqui ele ainda vale a contagem de antes.
+            const int previous = run.upgradeTaken[UP_PIERCE];
+
+            stats.projectilePierce +=
+                (previous < pierceCardCount) ? pierceGainPerCard[previous]
+                                             : pierceGainPerCard[pierceCardCount - 1];
             break;
+        }
 
         case UP_DASH_DAMAGE:
             stats.dashDamage += 25;
@@ -377,6 +496,11 @@ void applyUpgrade(int id, PlayerRunStats& stats, RunProgress& run) {
 // arvore de status (progressao permanente) e parte dos padroes de fabrica.
 void RunProgress::reset() {
     orbs.clear();
+    healthOrbs.clear();
+
+    // Sorteado no main (que tem o gerador): aqui so marca que ainda nao foi
+    // definido, para a run nova nao herdar o relogio da anterior.
+    healthOrbTimer = 0.0f;
 
     level = 1;
     xp = 0;
