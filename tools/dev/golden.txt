@@ -1,0 +1,319 @@
+### IMPRESSAO DIGITAL ###
+
+-- mapa e colisao --
+tamanho do mapa: 157 x 157 tiles de 32 px
+tiles alocados: 24649
+isWall em pontos escolhidos:
+  (     0.0,      0.0) -> 1
+  (    16.0,     16.0) -> 1
+  (   100.0,    100.0) -> 0
+  (  1300.0,   1300.0) -> 1
+  (  1312.0,   1312.0) -> 1
+  (  1440.0,   1440.0) -> 0
+  (  1430.0,   1290.0) -> 1
+  (    -5.0,    100.0) -> 1
+  ( 99999.0,    100.0) -> 1
+  (  2000.0,   2000.0) -> 0
+  (  1280.0,   1280.0) -> 1
+getHitbox:
+  tam=(24.0,16.0) off=(0.0,24.0) -> x=488.0 y=716.0 w=24.0 h=16.0
+  tam=(40.0,60.0) off=(0.0,-10.0) -> x=480.0 y=660.0 w=40.0 h=60.0
+  tam=(18.0,18.0) off=(5.0,5.0) -> x=496.0 y=696.0 w=18.0 h=18.0
+hitsWall:
+  (     0.0,      0.0) -> 1
+  (    16.0,     16.0) -> 0
+  (   100.0,    100.0) -> 0
+  (  1300.0,   1300.0) -> 0
+  (  1312.0,   1312.0) -> 0
+  (  1440.0,   1440.0) -> 0
+  (  1430.0,   1290.0) -> 0
+  (    -5.0,    100.0) -> 1
+  ( 99999.0,    100.0) -> 1
+  (  2000.0,   2000.0) -> 0
+  (  1280.0,   1280.0) -> 0
+moveWithCollision (deslizando numa parede):
+  de (1280,1340) + (10,0) -> (1290.00, 1340.00)
+  de (1280,1340) + (0,10) -> (1280.00, 1350.00)
+  de (1280,1340) + (10,10) -> (1290.00, 1350.00)
+  de (1280,1340) + (-10,-10) -> (1270.00, 1330.00)
+  de (1280,1340) + (200,0) -> (1480.00, 1340.00)
+  de (1280,1340) + (0,-200) -> (1280.00, 1140.00)
+  de (1340,1280) + (10,0) -> (1350.00, 1280.00)
+  de (1340,1280) + (0,10) -> (1340.00, 1290.00)
+  de (1340,1280) + (10,10) -> (1350.00, 1290.00)
+  de (1340,1280) + (-10,-10) -> (1330.00, 1270.00)
+  de (1340,1280) + (200,0) -> (1540.00, 1280.00)
+  de (1340,1280) + (0,-200) -> (1340.00, 1080.00)
+  de (600,600) + (10,0) -> (610.00, 600.00)
+  de (600,600) + (0,10) -> (600.00, 610.00)
+  de (600,600) + (10,10) -> (610.00, 610.00)
+  de (600,600) + (-10,-10) -> (590.00, 590.00)
+  de (600,600) + (200,0) -> (800.00, 600.00)
+  de (600,600) + (0,-200) -> (600.00, 400.00)
+
+-- inimigos: perfil de ataque e tempo de morte --
+  tipo 0: gatilho=28.0 golpe=28.0 salta=0 windup=0.000 velSalto=0.0 salto=0.000 recupera=0.200 quadroSalto=0 quadroGolpe=2 morte=5.000
+  tipo 1: gatilho=170.0 golpe=34.0 salta=1 windup=0.350 velSalto=620.0 salto=0.300 recupera=0.450 quadroSalto=6 quadroGolpe=0 morte=0.600
+  tipo 2: gatilho=34.0 golpe=34.0 salta=0 windup=0.000 velSalto=0.0 salto=0.000 recupera=0.200 quadroSalto=0 quadroGolpe=7 morte=5.000
+  tipo 3: gatilho=28.0 golpe=28.0 salta=0 windup=0.000 velSalto=0.0 salto=0.000 recupera=0.200 quadroSalto=0 quadroGolpe=2 morte=5.000
+  tipo 4: gatilho=28.0 golpe=28.0 salta=0 windup=0.000 velSalto=0.0 salto=0.000 recupera=0.200 quadroSalto=0 quadroGolpe=2 morte=5.000
+  tipo 5: gatilho=28.0 golpe=28.0 salta=0 windup=0.000 velSalto=0.0 salto=0.000 recupera=0.200 quadroSalto=0 quadroGolpe=2 morte=5.000
+
+-- createEnemy em cada dificuldade (semente fixa) --
+  dif=0 tipo=0 vida=24 vel=2.000 poder=5 alcance=5 estado=0 pos=(3382.0,2082.4) dist=975.8
+  dif=0 tipo=1 vida=24 vel=3.500 poder=8 alcance=5 estado=0 pos=(3291.6,2121.4) dist=877.5
+  dif=0 tipo=2 vida=14 vel=2.900 poder=4 alcance=5 estado=0 pos=(2273.6,1753.3) dist=780.3
+  dif=0 tipo=3 vida=350 vel=1.600 poder=15 alcance=5 estado=0 pos=(1926.9,3105.2) dist=833.5
+  dif=0 tipo=4 vida=630 vel=1.800 poder=20 alcance=5 estado=0 pos=(2965.1,1865.3) dist=786.9
+  dif=0 tipo=5 vida=980 vel=2.000 poder=25 alcance=5 estado=0 pos=(2579.5,1702.0) dist=802.0
+  dif=1 tipo=0 vida=35 vel=2.000 poder=5 alcance=5 estado=0 pos=(3382.0,2082.4) dist=975.8
+  dif=1 tipo=1 vida=35 vel=3.500 poder=8 alcance=5 estado=0 pos=(3291.6,2121.4) dist=877.5
+  dif=1 tipo=2 vida=20 vel=2.900 poder=4 alcance=5 estado=0 pos=(2273.6,1753.3) dist=780.3
+  dif=1 tipo=3 vida=500 vel=1.600 poder=15 alcance=5 estado=0 pos=(1926.9,3105.2) dist=833.5
+  dif=1 tipo=4 vida=900 vel=1.800 poder=20 alcance=5 estado=0 pos=(2965.1,1865.3) dist=786.9
+  dif=1 tipo=5 vida=1400 vel=2.000 poder=25 alcance=5 estado=0 pos=(2579.5,1702.0) dist=802.0
+  dif=2 tipo=0 vida=49 vel=2.300 poder=5 alcance=5 estado=0 pos=(3382.0,2082.4) dist=975.8
+  dif=2 tipo=1 vida=49 vel=3.700 poder=8 alcance=5 estado=0 pos=(3291.6,2121.4) dist=877.5
+  dif=2 tipo=2 vida=28 vel=3.335 poder=4 alcance=5 estado=0 pos=(2273.6,1753.3) dist=780.3
+  dif=2 tipo=3 vida=700 vel=1.840 poder=15 alcance=5 estado=0 pos=(1926.9,3105.2) dist=833.5
+  dif=2 tipo=4 vida=1260 vel=2.070 poder=20 alcance=5 estado=0 pos=(2965.1,1865.3) dist=786.9
+  dif=2 tipo=5 vida=1960 vel=2.300 poder=25 alcance=5 estado=0 pos=(2579.5,1702.0) dist=802.0
+
+-- escalada da run: vida do inimigo ao longo do tempo --
+     0 mortes -> vida 35, vel 2.000
+    50 mortes -> vida 46, vel 2.000
+   100 mortes -> vida 58, vel 2.000
+   200 mortes -> vida 81, vel 2.000
+   300 mortes -> vida 105, vel 2.000
+   600 mortes -> vida 105, vel 2.000
+
+-- populacao: spawn em leva e contagem --
+  dif=0 alvo=6 nasceram=6 vivos=6
+  dif=0 nasceram dentro da tela: 0 (tem de ser 0)
+  dif=1 alvo=10 nasceram=10 vivos=10
+  dif=1 nasceram dentro da tela: 0 (tem de ser 0)
+  dif=2 alvo=18 nasceram=18 vivos=18
+  dif=2 nasceram dentro da tela: 0 (tem de ser 0)
+
+-- dano no player (defesa e piso de 1) --
+  defesa=  0 bruto=  1 -> perdeu 1
+  defesa=  0 bruto=  5 -> perdeu 5
+  defesa=  0 bruto= 20 -> perdeu 20
+  defesa=  0 bruto=100 -> perdeu 100
+  defesa= 10 bruto=  1 -> perdeu 1
+  defesa= 10 bruto=  5 -> perdeu 4
+  defesa= 10 bruto= 20 -> perdeu 18
+  defesa= 10 bruto=100 -> perdeu 90
+  defesa= 25 bruto=  1 -> perdeu 1
+  defesa= 25 bruto=  5 -> perdeu 3
+  defesa= 25 bruto= 20 -> perdeu 15
+  defesa= 25 bruto=100 -> perdeu 75
+  defesa= 50 bruto=  1 -> perdeu 1
+  defesa= 50 bruto=  5 -> perdeu 2
+  defesa= 50 bruto= 20 -> perdeu 10
+  defesa= 50 bruto=100 -> perdeu 50
+  defesa= 90 bruto=  1 -> perdeu 1
+  defesa= 90 bruto=  5 -> perdeu 1
+  defesa= 90 bruto= 20 -> perdeu 2
+  defesa= 90 bruto=100 -> perdeu 10
+  defesa=100 bruto=  1 -> perdeu 1
+  defesa=100 bruto=  5 -> perdeu 1
+  defesa=100 bruto= 20 -> perdeu 1
+  defesa=100 bruto=100 -> perdeu 1
+  defesa=150 bruto=  1 -> perdeu 1
+  defesa=150 bruto=  5 -> perdeu 1
+  defesa=150 bruto= 20 -> perdeu 1
+  defesa=150 bruto=100 -> perdeu 1
+
+-- cura (nunca passa do maximo) --
+    1 +   1 -> 2
+    1 +  10 -> 11
+    1 +  50 -> 51
+    1 + 200 -> 100
+   50 +   1 -> 51
+   50 +  10 -> 60
+   50 +  50 -> 100
+   50 + 200 -> 100
+   95 +   1 -> 96
+   95 +  10 -> 100
+   95 +  50 -> 100
+   95 + 200 -> 100
+  100 +   1 -> 100
+  100 +  10 -> 100
+  100 +  50 -> 100
+  100 + 200 -> 100
+
+-- dano dos poderes --
+  magia=  1 escala=0.10 -> 1
+  magia=  1 escala=0.35 -> 1
+  magia=  1 escala=0.70 -> 1
+  magia=  1 escala=1.40 -> 1
+  magia= 10 escala=0.10 -> 1
+  magia= 10 escala=0.35 -> 3
+  magia= 10 escala=0.70 -> 7
+  magia= 10 escala=1.40 -> 14
+  magia= 35 escala=0.10 -> 3
+  magia= 35 escala=0.35 -> 12
+  magia= 35 escala=0.70 -> 24
+  magia= 35 escala=1.40 -> 49
+  magia=100 escala=0.10 -> 10
+  magia=100 escala=0.35 -> 35
+  magia=100 escala=0.70 -> 70
+  magia=100 escala=1.40 -> 140
+
+-- machado e investida (escalam com o fisico) --
+  fisico=10 cartas=0 -> machado 30, investida 0
+  fisico=10 cartas=1 -> machado 30, investida 25
+  fisico=10 cartas=2 -> machado 30, investida 50
+  fisico=10 cartas=3 -> machado 30, investida 75
+  fisico=20 cartas=0 -> machado 60, investida 0
+  fisico=20 cartas=1 -> machado 60, investida 50
+  fisico=20 cartas=2 -> machado 60, investida 100
+  fisico=20 cartas=3 -> machado 60, investida 150
+  fisico=40 cartas=0 -> machado 120, investida 0
+  fisico=40 cartas=1 -> machado 120, investida 100
+  fisico=40 cartas=2 -> machado 120, investida 200
+  fisico=40 cartas=3 -> machado 120, investida 300
+  fisico=80 cartas=0 -> machado 240, investida 0
+  fisico=80 cartas=1 -> machado 240, investida 200
+  fisico=80 cartas=2 -> machado 240, investida 400
+  fisico=80 cartas=3 -> machado 240, investida 600
+
+-- rampa do ouro --
+  dif=0 chefes=0 mortes=  0 -> 1.0000
+  dif=0 chefes=0 mortes= 25 -> 1.0000
+  dif=0 chefes=0 mortes= 50 -> 1.0000
+  dif=0 chefes=0 mortes=100 -> 1.0000
+  dif=0 chefes=0 mortes=300 -> 1.0000
+  dif=0 chefes=1 mortes=  0 -> 1.0000
+  dif=0 chefes=1 mortes= 25 -> 1.0000
+  dif=0 chefes=1 mortes= 50 -> 1.0000
+  dif=0 chefes=1 mortes=100 -> 1.0000
+  dif=0 chefes=1 mortes=300 -> 1.0000
+  dif=0 chefes=3 mortes=  0 -> 1.0000
+  dif=0 chefes=3 mortes= 25 -> 1.0000
+  dif=0 chefes=3 mortes= 50 -> 1.0000
+  dif=0 chefes=3 mortes=100 -> 1.0000
+  dif=0 chefes=3 mortes=300 -> 1.0000
+  dif=1 chefes=0 mortes=  0 -> 0.5000
+  dif=1 chefes=0 mortes= 25 -> 0.6000
+  dif=1 chefes=0 mortes= 50 -> 0.7000
+  dif=1 chefes=0 mortes=100 -> 0.9000
+  dif=1 chefes=0 mortes=300 -> 0.9000
+  dif=1 chefes=1 mortes=  0 -> 0.5000
+  dif=1 chefes=1 mortes= 25 -> 0.6000
+  dif=1 chefes=1 mortes= 50 -> 0.7000
+  dif=1 chefes=1 mortes=100 -> 0.9000
+  dif=1 chefes=1 mortes=300 -> 0.9000
+  dif=1 chefes=3 mortes=  0 -> 0.5000
+  dif=1 chefes=3 mortes= 25 -> 0.6000
+  dif=1 chefes=3 mortes= 50 -> 0.7000
+  dif=1 chefes=3 mortes=100 -> 0.9000
+  dif=1 chefes=3 mortes=300 -> 1.0000
+  dif=2 chefes=0 mortes=  0 -> 0.5000
+  dif=2 chefes=0 mortes= 25 -> 0.6000
+  dif=2 chefes=0 mortes= 50 -> 0.7000
+  dif=2 chefes=0 mortes=100 -> 0.9000
+  dif=2 chefes=0 mortes=300 -> 0.9000
+  dif=2 chefes=1 mortes=  0 -> 0.5000
+  dif=2 chefes=1 mortes= 25 -> 0.6000
+  dif=2 chefes=1 mortes= 50 -> 0.7000
+  dif=2 chefes=1 mortes=100 -> 0.9000
+  dif=2 chefes=1 mortes=300 -> 0.9000
+  dif=2 chefes=3 mortes=  0 -> 0.5000
+  dif=2 chefes=3 mortes= 25 -> 0.6000
+  dif=2 chefes=3 mortes= 50 -> 0.7000
+  dif=2 chefes=3 mortes=100 -> 0.9000
+  dif=2 chefes=3 mortes=300 -> 1.0000
+
+-- leitura de chave em texto de save --
+  gold           -> 1234
+  attackLevel    -> 3
+  defenseLevel   -> 0
+  magicLevel     -> -999
+  arcaneLevel    -> 6
+  naoExiste      -> -999
+  vazio          -> -999
+  goldNegativo   -> -50
+  quebrado       -> -999
+
+-- grade de pathfinding e linha de visada --
+  grade: 157 x 157, tile 32.0
+  (600,600)->(700,700) visada=1
+  (1200,1300)->(1500,1300) visada=0
+  (1280,1280)->(1280,1500) visada=0
+  (100,100)->(2000,2000) visada=0
+  (1300,1250)->(1300,1500) visada=0
+
+-- caminho de A* em pontos fixos --
+  (600,600)->(700,700) achou=1 passos=1 nos=4
+    passo 0: (688.00, 688.00)
+  (1200,1300)->(1500,1300) achou=1 passos=3 nos=14
+    passo 0: (1328.00, 1264.00)
+    passo 1: (1456.00, 1264.00)
+    passo 2: (1488.00, 1296.00)
+  (1280,1280)->(1280,1500) achou=1 passos=3 nos=8
+    passo 0: (1264.00, 1296.00)
+    passo 1: (1264.00, 1456.00)
+    passo 2: (1296.00, 1488.00)
+  (100,100)->(2000,2000) achou=1 passos=2 nos=728
+    passo 0: (1456.00, 1264.00)
+    passo 1: (2000.00, 2000.00)
+  (1300,1250)->(1300,1500) achou=1 passos=3 nos=10
+    passo 0: (1264.00, 1296.00)
+    passo 1: (1264.00, 1456.00)
+    passo 2: (1296.00, 1488.00)
+
+-- quadros das animacoes do player --
+  skin=0 anim=0 -> 8 quadros
+  skin=0 anim=1 -> 8 quadros
+  skin=0 anim=2 -> 8 quadros
+  skin=0 anim=3 -> 10 quadros
+  skin=1 anim=0 -> 10 quadros
+  skin=1 anim=1 -> 6 quadros
+  skin=1 anim=2 -> 4 quadros
+  skin=1 anim=3 -> 5 quadros
+  skin=2 anim=0 -> 8 quadros
+  skin=2 anim=1 -> 8 quadros
+  skin=2 anim=2 -> 4 quadros
+  skin=2 anim=3 -> 4 quadros
+
+-- geometria por animacao de cada inimigo --
+  tipo 0: escala=0.75 chao=48.0 anim=0.100
+    geo 0: 128.0x128.0 ancora (64.0, 128.0)
+    geo 1: 128.0x128.0 ancora (64.0, 128.0)
+    geo 2: 128.0x128.0 ancora (64.0, 128.0)
+    geo 3: 128.0x128.0 ancora (64.0, 128.0)
+    geo 4: 128.0x128.0 ancora (64.0, 128.0)
+  tipo 1: escala=0.75 chao=48.0 anim=0.100
+    geo 0: 128.0x128.0 ancora (64.0, 128.0)
+    geo 1: 128.0x128.0 ancora (64.0, 128.0)
+    geo 2: 128.0x128.0 ancora (64.0, 128.0)
+    geo 3: 128.0x128.0 ancora (64.0, 128.0)
+    geo 4: 128.0x128.0 ancora (64.0, 128.0)
+  tipo 2: escala=1.40 chao=48.0 anim=0.060
+    geo 0: 24.0x32.0 ancora (10.5, 32.0)
+    geo 1: 22.0x33.0 ancora (10.5, 33.0)
+    geo 2: 43.0x37.0 ancora (13.5, 37.0)
+    geo 3: 33.0x32.0 ancora (21.5, 32.0)
+    geo 4: 30.0x32.0 ancora (16.5, 32.0)
+  tipo 3: escala=1.00 chao=64.0 anim=0.100
+    geo 0: 128.0x128.0 ancora (64.0, 128.0)
+    geo 1: 128.0x128.0 ancora (64.0, 128.0)
+    geo 2: 128.0x128.0 ancora (64.0, 128.0)
+    geo 3: 128.0x128.0 ancora (64.0, 128.0)
+    geo 4: 128.0x128.0 ancora (64.0, 128.0)
+  tipo 4: escala=1.00 chao=64.0 anim=0.100
+    geo 0: 128.0x128.0 ancora (64.0, 128.0)
+    geo 1: 128.0x128.0 ancora (64.0, 128.0)
+    geo 2: 128.0x128.0 ancora (64.0, 128.0)
+    geo 3: 128.0x128.0 ancora (64.0, 128.0)
+    geo 4: 128.0x128.0 ancora (64.0, 128.0)
+  tipo 5: escala=1.00 chao=64.0 anim=0.100
+    geo 0: 128.0x128.0 ancora (64.0, 128.0)
+    geo 1: 128.0x128.0 ancora (64.0, 128.0)
+    geo 2: 128.0x128.0 ancora (64.0, 128.0)
+    geo 3: 128.0x128.0 ancora (64.0, 128.0)
+    geo 4: 128.0x128.0 ancora (64.0, 128.0)
+
+### FIM - hash 906cfcb13313f46e ###
