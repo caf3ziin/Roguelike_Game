@@ -50,7 +50,8 @@ const DifficultySettings DIFFICULTIES[DIFFICULTY_COUNT] = {
         1.00f,   // animacao
         1.00f,   // alcance de perseguicao
         -1,      // ouro: larga 1 a 2 em vez de 1 a 3
-        8        // inimigos no comeco da run
+        6,       // inimigos no comeco da run
+        25       // horda no fim da run: da para limpar a volta e respirar
     },
     {
         "NORMAL",
@@ -61,18 +62,23 @@ const DifficultySettings DIFFICULTIES[DIFFICULTY_COUNT] = {
         1.00f,
         1.00f,
         0,
-        12
+        10,
+        45       // cerco de verdade, mas que um build montado segura
     },
     {
         "DIFICIL",
         "para quem ja conhece a run",
-        "inimigos com +40% de vida, mais rapidos e mais ouro",
+        "horda sem tregua, +40% de vida e inimigos mais rapidos",
         1.40f,
         1.15f,   // andar
         0.85f,   // animacao mais curta: o golpe sai antes
         1.30f,   // comecam a perseguir de fora da tela
         +1,      // ouro: larga 2 a 4
-        18       // a quantidade que antes valia para os tres modos
+        18,
+        // 150 e o que os TRES modos faziam antes: a populacao batia no teto
+        // tecnico por volta dos 4 minutos e ficava la. Aqui isso deixa de ser
+        // acidente e passa a ser a identidade do modo - fugir e parte do plano.
+        150
     },
 };
 
@@ -117,13 +123,38 @@ float enemyStatScale(int enemiesKilled, float runSeconds) {
     return 1.0f + (enemyScaleMax - 1.0f) * progress;
 }
 
-float runGoldKeepRatio(int killsSinceBank) {
+float runGoldKeepRatio(int killsSinceBank, bool bossPending) {
     if (killsSinceBank < 0)
         killsSinceBank = 0;
 
+    // Com chefe pela frente a rampa para em runGoldBossKeep: o resto se ganha
+    // matando ele, nao contando cadaver de zumbi.
+    const float ceiling = bossPending ? runGoldBossKeep : 1.0f;
+
     const float ratio = runGoldBaseKeep + runGoldKeepPerKill * (float)killsSinceBank;
 
-    return ratio > 1.0f ? 1.0f : ratio;
+    return ratio > ceiling ? ceiling : ratio;
+}
+
+int axeDamage(const PlayerRunStats& stats) {
+    const int damage = stats.attackPower * axeDamagePerPhysical;
+    return damage < 1 ? 1 : damage;
+}
+
+int dashHitDamage(const PlayerRunStats& stats) {
+    // Sem a carta, o dash nao fere. Zero aqui e informacao, nao piso.
+    if (stats.dashDamage <= 0)
+        return 0;
+
+    // Os valores de fabrica, para medir a partir deles sem repetir o 10 aqui:
+    // mexer no attackPower inicial conserta esta conta junto.
+    const PlayerRunStats base;
+
+    const int damage = (int)((float)stats.dashDamage *
+        (float)stats.attackPower / (float)base.attackPower);
+
+    // Com a carta pega, a investida sempre fere pelo menos 1.
+    return damage < 1 ? 1 : damage;
 }
 
 float postVictoryScale(float secondsSinceVictory) {
@@ -143,19 +174,38 @@ float enemySpawnInterval(int enemiesKilled, float runSeconds) {
            (enemySpawnIntervalMin - enemySpawnIntervalStart) * progress;
 }
 
-int enemySpawnBatch(int enemiesKilled, float runSeconds) {
+int enemyTargetPopulation(const DifficultySettings& rules,
+                          int enemiesKilled, float runSeconds) {
     const float progress = runProgressFraction(enemiesKilled, runSeconds);
 
-    const float batch = (float)enemySpawnBatchStart +
-        (float)(enemySpawnBatchMax - enemySpawnBatchStart) * progress;
+    const float target = (float)rules.initialEnemies +
+        (float)(rules.peakEnemies - rules.initialEnemies) * progress;
 
-    // Arredonda para baixo e garante pelo menos um: uma leva vazia seria um
-    // timer girando sem efeito nenhum.
-    int rounded = (int)batch;
-    if (rounded < 1)
-        rounded = 1;
+    // Arredonda para baixo: no comeco da run o alvo e exatamente o
+    // initialEnemies, entao a horda nasce JA no tamanho certo e a primeira leva
+    // nao tem nada a acrescentar.
+    int rounded = (int)target;
+
+    // O teto tecnico ainda manda: uma dificuldade com peakEnemies acima dele
+    // seria um alvo que o motor nao entrega, e o jogo passaria a run inteira
+    // tentando preencher uma falta que nunca fecha.
+    if (rounded > enemyPopulationCap)
+        rounded = enemyPopulationCap;
 
     return rounded;
+}
+
+int enemyWaveSize(int missing) {
+    if (missing <= 0)
+        return 0;
+
+    // Um quarto da falta, arredondado para CIMA: sem isso, uma falta de 1 a 3
+    // inimigos daria leva zero e a horda ficaria eternamente alguns abaixo do
+    // alvo.
+    const int wave = (int)ceilf((float)missing * enemySpawnFillFraction);
+
+    // Nunca mais que a falta: a leva preenche, nao estoura.
+    return wave < missing ? wave : missing;
 }
 
 float wolfSpawnChance(int enemiesKilled) {

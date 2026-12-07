@@ -167,6 +167,16 @@ struct PowerRuntime {
     bool hasFreeSlot() const { return usedSlots() < powerSlotCount; }
 };
 
+// Dano de UM acerto deste poder no nivel dado, para o ataque magico informado.
+// Devolve 0 para poder que o player nao tem (nivel 0) ou id invalido.
+//
+// Existe para o quadro de status poder mostrar numero em vez de multiplicador:
+// "ataque magico 10" sozinho nao diz nada, porque poder nenhum causa 10 - cada
+// um tem a sua escala (o CHICOTE bate 0,70x e o RELAMPAGO 1,40x no nivel 1).
+// A conta e a MESMA do powerDamage() do main de proposito; se as duas
+// discordarem, o quadro esta mentindo.
+int powerHitDamage(int id, int level, int magicPower);
+
 // true se esta carta de poder pode ser oferecida agora: ou e um poder que o
 // player ja tem e ainda pode subir de nivel, ou e um poder novo E ainda sobra
 // slot para ele.

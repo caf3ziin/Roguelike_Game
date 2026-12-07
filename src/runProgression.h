@@ -56,6 +56,19 @@ struct DifficultySettings {
     // anel eles nascem TODOS em volta do player, entao este numero e o peso da
     // primeira meia duzia de segundos - e por isso que ele e por dificuldade.
     int initialEnemies;
+
+    // Quantos inimigos o jogo MIRA ter vivos no fim da run. E o numero que
+    // define a dificuldade de verdade, porque e ele que o player sente: a
+    // densidade da horda em volta dele.
+    //
+    // Antes nao existia: as levas por tempo soltavam inimigo num ritmo que
+    // passava o que qualquer build conseguia matar, entao a populacao subia ate
+    // o teto tecnico de 150 e ficava la - identica para build fraco, medio ou
+    // maximo. O fim de run nao respondia mais ao player, e sobrar uma saida so
+    // (correr) era consequencia disso, nao escolha de design.
+    //
+    // O DIFICIL herda 150, que e exatamente o que os tres modos faziam antes.
+    int peakEnemies;
 };
 
 extern const DifficultySettings DIFFICULTIES[DIFFICULTY_COUNT];
@@ -316,9 +329,13 @@ inline constexpr float enemyChaseRadius = 1150.0f;
 // perseguindo. Chefe nunca e removido.
 inline constexpr float enemyDespawnRadius = 1600.0f;
 
-// Teto de inimigos vivos ao mesmo tempo. A separacao entre eles compara cada um
-// com todos os outros, que e custo ao quadrado: com 150 sao 22 mil comparacoes
-// por frame, e o dobro disso ja apareceria no fps.
+// Teto TECNICO de inimigos vivos ao mesmo tempo. A separacao entre eles compara
+// cada um com todos os outros, que e custo ao quadrado: com 150 sao 22 mil
+// comparacoes por frame, e o dobro disso ja apareceria no fps.
+//
+// Isto NAO e mais o numero que define a dificuldade: quem faz isso e o
+// peakEnemies da tabela DIFFICULTIES. Aqui e so o limite que o motor aguenta,
+// e por isso ele tem que ser >= o maior peakEnemies dos modos.
 inline constexpr int enemyPopulationCap = 150;
 
 // Quantos nascem quando a run comeca: agora sai da dificuldade escolhida
@@ -338,14 +355,37 @@ inline constexpr int enemyPopulationCap = 150;
 //
 // Abandonar vale o mesmo que morrer, pelo mesmo motivo: se abandonar valesse
 // menos, bastava andar ate um zumbi para converter um no outro.
-inline constexpr float runGoldBaseKeep    = 0.50f;
-inline constexpr float runGoldKeepPerKill = 0.005f;   // +0,5 ponto por morte
-inline constexpr int   runGoldFullAtKills = 100;      // 100 mortes = 100%
+inline constexpr float runGoldBaseKeep = 0.50f;
+
+// Onde a rampa PARA enquanto ainda houver chefe para matar. Abaixo de 100% de
+// proposito: antes ela fechava em 100% com 100 mortes, que e exatamente o
+// numero em que o primeiro chefe NASCE. Ou seja, o player chegava nos 100% no
+// instante em que o chefe aparecia e podia dar as costas para ele sem perder um
+// ouro - o chefe nao tinha nada a oferecer no eixo do dinheiro.
+//
+// Os ultimos pontos agora sao do chefe: matar um chefe deposita (bankRunGold),
+// e deposito e 100% por definicao. Quem nao quiser encarar leva 90% e esta tudo
+// certo - a diferenca e premio por enfrentar, nunca castigo por desistir.
+//
+// Morrer para o chefe tambem paga os 90%: a rampa nao sabe COMO a run acabou,
+// entao tentar nunca vale menos que fugir.
+inline constexpr float runGoldBossKeep    = 0.90f;
+inline constexpr int   runGoldFullAtKills = 100;   // mortes para a rampa encher
+
+// Derivado, e nao um literal, para os tres numeros nunca sairem de sincronia:
+// a rampa tem que chegar no topo exatamente nas runGoldFullAtKills mortes.
+inline constexpr float runGoldKeepPerKill =
+    (runGoldBossKeep - runGoldBaseKeep) / (float)runGoldFullAtKills;
 
 // A conta usa as mortes DESDE O ULTIMO DEPOSITO, e nao as da run inteira:
 // matar um chefe guarda o que ja foi juntado e a rampa recomeca, entao
 // continuar arrisca so o ouro novo.
-float runGoldKeepRatio(int killsSinceBank);
+//
+// bossPending diz se ainda ha chefe vivo ou por vir nesta run. Sem nenhum - os
+// tres ja mortos, run em modo sobrevivencia - nao existe mais chefe de quem
+// ganhar os ultimos 10%, entao a rampa volta a fechar em 100%. Deixar os 90%
+// ali viraria um imposto permanente em cima de quem venceu o jogo.
+float runGoldKeepRatio(int killsSinceBank, bool bossPending);
 
 // ---- DEPOIS DA VITORIA ----
 // Quem vence os tres chefes pode seguir jogando, e dali em diante a corda vai
@@ -368,16 +408,32 @@ inline constexpr float postVictorySpeedCap = 6.5f;
 float postVictoryScale(float secondsSinceVictory);
 
 // ---- LEVAS POR TEMPO ----
-// A pressao cresce com a run: as levas vem mais seguidas e maiores.
+// As levas vem cada vez mais seguidas conforme a run avanca. O que elas NAO
+// fazem mais e definir o tamanho da horda: isso agora e o peakEnemies da
+// dificuldade. A leva so preenche o que esta faltando para chegar nele.
 inline constexpr float enemySpawnIntervalStart = 2.4f;
 inline constexpr float enemySpawnIntervalMin   = 0.7f;
-inline constexpr int   enemySpawnBatchStart    = 1;
-inline constexpr int   enemySpawnBatchMax      = 4;
 
-// Quantos nascem a cada inimigo morto. Era 3, o que sozinho ja dobrava a
-// populacao a cada leva de mortes; com as levas por tempo fazendo a escalada,
-// 1 por morte so repoe o que saiu.
-inline constexpr int enemiesPerKill = 1;
+// Que fatia da FALTA cada leva traz. Proporcional, e nao um numero fixo, por
+// dois motivos:
+//
+// 1. O numero fixo era um degrau - (int)(1 + 3*progresso) travava em 1 inimigo
+//    por leva ate os dois minutos de run. Nesse trecho a reposicao ficava
+//    abaixo do que o player matava e o mapa esvaziava no meio da run.
+// 2. Proporcional da alivio na medida do estrago: limpar a volta com um poder
+//    traz um quarto de volta na primeira leva, menos na seguinte, menos na
+//    outra. Quem limpou muito sente que limpou.
+inline constexpr float enemySpawnFillFraction = 0.25f;
+
+// Que FRACAO das mortes volta na hora, fora das levas. Menos de 1 de proposito:
+// em 1 (como era) matar nunca diminuia a horda, porque cada morte repunha a si
+// mesma - a populacao so sabia subir, e nenhum poder ou rajada dava alivio
+// nenhum porque tudo voltava no mesmo frame. Em 0 o mapa esvazia: nas levas
+// sozinhas, um build forte passava 85% da run sem inimigo na tela.
+//
+// Como morte e inteira e a fracao nao, o resto fica guardado em respawnCarry
+// ate fechar um inimigo - a mesma solucao do regenCarry da vida.
+inline constexpr float enemyRespawnPerKill = 0.5f;
 
 // ---- ORBE DE VIDA ----
 // No maximo dois no chao ao mesmo tempo, nascendo em intervalos sorteados.
@@ -422,6 +478,30 @@ inline constexpr float enemyScaleMax          = 3.0f;     // teto: 3x a vida e o
 inline constexpr float levelUpFrameDuration = 0.07f;   // 8 frames em ~0,56s
 inline constexpr float levelUpEffectSize    = 128.0f;  // 32px da planilha no tamanho do player
 
+// ---- O QUE O ATAQUE FISICO DE FATO MULTIPLICA ----
+// Por muito tempo, so a bala. O machado batia 30 fixo e a investida do dash
+// 25 por carta, nenhum dos dois olhando para o attackPower - enquanto a vida
+// do inimigo multiplica por enemyScaleMax (3x) ao longo da run e por mais 1,4
+// no dificil.
+//
+// O resultado era um presente que estragava: o machado que o PRIMEIRO chefe
+// larga chegava no segundo sem furar nada, e a INVESTIDA (3 cartas de
+// investimento) virava carta morta depois do terceiro minuto. E tornava o ramo
+// ARCANO estritamente melhor que o de ataque para quem tivesse o machado.
+//
+// Agora os dois escalam com o ataque fisico. Os fatores estao calibrados para
+// que, no attackPower de fabrica (10), o dano saia IDENTICO ao de antes: 30 no
+// machado e 25/50/75 na investida. Quem quiser os numeros fixos de volta troca
+// as duas funcoes por um return constante.
+inline constexpr int axeDamagePerPhysical = 3;   // 3 x 10 = os 30 de sempre
+
+// Dano de uma machadada, dado o ataque fisico atual.
+int axeDamage(const PlayerRunStats& stats);
+
+// Dano de atravessar um inimigo dashando. Devolve 0 quando a INVESTIDA ainda
+// nao foi pega - ali o dash nao fere, e nao e para ferir 1.
+int dashHitDamage(const PlayerRunStats& stats);
+
 // A tabela mora no .cpp: e la que se mexe para acrescentar melhoria.
 extern const Upgrade UPGRADES[UPGRADE_COUNT];
 
@@ -440,10 +520,20 @@ float enemyStatScale(int enemiesKilled, float runSeconds);
 // dos inimigos e o ritmo das levas, de proposito - as duas coisas sobem juntas.
 float runProgressFraction(int enemiesKilled, float runSeconds);
 
-// Quanto tempo entre uma leva de inimigos e a proxima, e quantos vem em cada
-// uma. Comecam espacadas e pequenas e terminam seguidas e grandes.
+// Quanto tempo entre uma leva de inimigos e a proxima. Comecam espacadas e
+// terminam seguidas.
 float enemySpawnInterval(int enemiesKilled, float runSeconds);
-int   enemySpawnBatch(int enemiesKilled, float runSeconds);
+
+// Quantos inimigos o jogo MIRA ter vivos agora, dada a dificuldade e o quanto a
+// run avancou: vai do initialEnemies ao peakEnemies pelo mesmo medidor de
+// progresso que move a vida dos inimigos. E o teto da horda - nunca passa daqui
+// por leva nem por reposicao.
+int enemyTargetPopulation(const DifficultySettings& rules,
+                          int enemiesKilled, float runSeconds);
+
+// Quantos inimigos UMA leva traz, dado quantos estao faltando para o alvo.
+// Devolve 0 quando a horda ja esta cheia: leva vazia e timer girando de graca.
+int enemyWaveSize(int missing);
 
 // Fatia dos inimigos novos que nasce lobo, conforme a run avanca. Devolve 0
 // antes da trava, entao o inicio da run sai so com zumbi sem nenhum caso

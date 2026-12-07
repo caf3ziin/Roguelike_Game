@@ -112,6 +112,32 @@ void applyPower(int id, PowerRuntime& powers) {
     powers.level[id]++;
 }
 
+int powerHitDamage(int id, int level, int magicPower) {
+    if (id < 0 || id >= POWER_COUNT)
+        return 0;
+
+    if (level < 1 || level > powerMaxLevel)
+        return 0;
+
+    const int slot = level - 1;
+    float scale = 0.0f;
+
+    switch (id) {
+        case POWER_ORBIT:          scale = orbitDamageScale[slot];     break;
+        case POWER_AURA:           scale = auraDamageScale[slot];      break;
+        case POWER_LIGHTNING:      scale = lightningDamageScale[slot]; break;
+        case POWER_SHRAPNEL:       scale = shrapnelDamageScale[slot];  break;
+        case POWER_DRAGON_BREATH:  scale = dragonDamageScale[slot];    break;
+        case POWER_WHIP:           scale = whipDamageScale[slot];      break;
+        default:                   return 0;
+    }
+
+    // Truncar e o piso de 1 sao copia do powerDamage() do main: o numero que o
+    // quadro mostra tem que ser o numero que o inimigo leva.
+    const int damage = (int)((float)magicPower * scale);
+    return damage < 1 ? 1 : damage;
+}
+
 bool powerStatusLine(int id, const PowerRuntime& powers, char* out, int outSize) {
     if (!out || outSize <= 0)
         return false;

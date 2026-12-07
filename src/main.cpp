@@ -326,6 +326,11 @@ struct GameStructure {
     // com o deposito, entao continuar depois de um chefe arrisca so o novo.
     int killsSinceBank = 0;
 
+    // Sobra da reposicao por morte. Cada morte repoe enemyRespawnPerKill (0,5)
+    // inimigo, e como inimigo e inteiro, o que nao fecha fica guardado aqui ate
+    // a proxima morte. Mesma solucao do regenCarry da vida do player.
+    float respawnCarry = 0.0f;
+
     // Revives que ainda restam NESTA run. Recarregado pelo nivel do ramo no
     // comeco de cada run.
     int revivesLeft = 0;
@@ -1085,7 +1090,13 @@ float currentGoldKeepRatio() {
     if (GAME.difficulty == DIFFICULTY_EASY)
         return 1.0f;
 
-    return runGoldKeepRatio(GAME.killsSinceBank);
+    // Ainda ha chefe a vencer nesta run? Enquanto houver, a rampa para antes
+    // dos 100%: os ultimos pontos sao do chefe, e quem fecha e o deposito do
+    // bankRunGold. Com os tres mortes nao sobra chefe de quem ganhar isso, e a
+    // rampa volta a fechar sozinha.
+    const bool bossPending = GAME.bossesKilled < 3;
+
+    return runGoldKeepRatio(GAME.killsSinceBank, bossPending);
 }
 
 // Guarda o ouro em risco. Chamado ao matar um chefe: dali em diante aquele
@@ -1135,7 +1146,15 @@ int countLivingEnemies(const vector<Enemy>& enemies) {
 
 // Solta `amount` inimigos no anel, respeitando o teto de populacao. Devolve
 // quantos realmente nasceram.
-int spawnNormalEnemies(vector<Enemy>& enemies, int amount) {
+// O limit e o teto de inimigos vivos que esta chamada respeita. Quem chama
+// passa a populacao-alvo da dificuldade; o default existe para o spawn inicial,
+// que ja nasce no tamanho do alvo e nao tem o que limitar.
+int spawnNormalEnemies(vector<Enemy>& enemies, int amount,
+                       int limit = enemyPopulationCap) {
+    // O teto tecnico vale sempre, mesmo que o alvo peca mais.
+    if (limit > enemyPopulationCap)
+        limit = enemyPopulationCap;
+
     // Conta uma vez so e vai somando: recontar a cada nascimento seria varrer
     // o vetor inteiro de novo para cada inimigo da leva.
     int alive = countLivingEnemies(enemies);
@@ -1143,7 +1162,7 @@ int spawnNormalEnemies(vector<Enemy>& enemies, int amount) {
 
     uniform_real_distribution<float> ranType(0.0f, 1.0f);
 
-    for (int i = 0; i < amount && alive < enemyPopulationCap; i++) {
+    for (int i = 0; i < amount && alive < limit; i++) {
         enemies.push_back(
             createEnemy(rollNormalEnemy(GAME.normalEnemiesKilled, ranType(gen))));
         alive++;
@@ -2057,7 +2076,8 @@ int main() {
     const float axeAttackCooldown = 0.45f;
     const float axeSwingDuration = 0.18f;
     const float axeAttackAngle = 75.0f;           // alcance lateral de +/- 75 graus
-    const int axeAttackDamage = 30;
+    // O dano da machadada nao e mais constante: sai de axeDamage(player), que
+    // escala com o ataque fisico. No attackPower de fabrica da os mesmos 30.
     float gameOverFadeTimer = 0.0f;
     const Rectangle gameOverWindow = { 440.0f, 230.0f, 400.0f, 260.0f };
     const Rectangle gameOverMenuButton = { 490.0f, 390.0f, 300.0f, 55.0f };
@@ -2407,64 +2427,197 @@ int main() {
     // Um desenho so, usado na pausa E na tela de melhoria. Com dois stats de
     // dano e seis poderes, o player precisa de um lugar onde conferir o que ele
     // de fato tem - antes disso a unica forma era contar as cartas de cabeca.
+    // ---- CUIDADO AO MEXER AQUI: NAO GUARDE TextFormat() PARA DEPOIS ----
+    // O TextFormat do raylib devolve ponteiro para um de apenas QUATRO buffers
+    // estaticos rotativos (MAX_TEXTFORMAT_BUFFERS, no rtext.c). A primeira
+    // versao deste quadro montava as 14 linhas num array e so dai desenhava:
+    // na hora do desenho, 10 dos 14 ponteiros ja tinham sido reescritos por
+    // chamadas posteriores, e o quadro mostrava o numero de OUTRA linha em cada
+    // uma delas (o "ataque fisico" mostrava o vampirismo, a "vida" mostrava o
+    // cooldown do dash). Nao dava erro de compilacao nem crash: so numero
+    // errado na tela.
+    //
+    // Por isso cada linha aqui e formatada e desenhada na mesma chamada, uma
+    // por vez, e nenhum const char* de TextFormat sobrevive a linha dele.
+    //
+    // A outra mudanca e de linguagem: o quadro agora fala como as CARTAS
+    // falam. A carta diz "+40% no raio de coleta" e o quadro dizia "raio de
+    // coleta 100%" - com o valor de fabrica aparecendo como 100%, que se le
+    // como "ja esta no maximo". Mesma coisa no alcance (a carta em %, o quadro
+    // em pixels) e na perfuracao (a carta "atravessa 2", o quadro
+    // "perfuracao 2"). Agora os dois dizem a mesma coisa do mesmo jeito, e
+    // zero virou palavra ("nao fere", "nenhuma") - um 0 numa coluna de numeros
+    // se le como defeito, nao como "ainda nao peguei".
     auto drawRunStatsPanel = [&](Rectangle area) {
         DrawRectangleRec(area, Fade((Color){ 18, 20, 28, 255 }, 0.96f));
         DrawRectangleLinesEx(area, 2.0f, Fade(WHITE, 0.55f));
 
         DrawText("STATUS DA RUN", (int)area.x + 18, (int)area.y + 14, 20, GOLD);
 
-        struct StatLine { const char* label; const char* value; Color color; };
+        const int padding    = 18;
+        const int statFont   = 16;
+        const int statStep   = 19;
+        const int headerFont = 15;
+        const int headerAbove = 12;   // respiro antes de um titulo de secao
+        const int headerBelow = 7;
 
-        // Os dois stats de dano vem primeiro e coloridos: sao eles que dizem
-        // em que build o player esta, e e a pergunta que ele abre o quadro
-        // para responder.
-        const StatLine stats[] = {
-            { "ataque fisico", TextFormat("%d", player.attackPower),
-              (Color){ 255, 170, 90, 255 } },
-            { "ataque magico", TextFormat("%d", player.magicPower),
-              (Color){ 170, 140, 255, 255 } },
-            { "vida",          TextFormat("%d / %d", player.healthPoints,
-                                          player.maxHealthPoints), WHITE },
-            { "defesa",        TextFormat("%d%%", player.defense), WHITE },
-            { "velocidade",    TextFormat("%.1f", player.speed), WHITE },
-            { "tiros por seg", TextFormat("%.2f", player.attackDelay > 0.0f
-                                          ? 1.0f / player.attackDelay : 0.0f), WHITE },
-            { "projeteis",     TextFormat("%d", player.projectileCount), WHITE },
-            { "perfuracao",    TextFormat("%d", player.projectilePierce), WHITE },
-            { "alcance",       TextFormat("%.0f", player.projectileRange), WHITE },
-            { "dano do dash",  TextFormat("%d", player.dashDamage), WHITE },
-            { "dash a cada",   TextFormat("%.1fs", player.dashCooldown), WHITE },
-            { "regeneracao",   TextFormat("%.1f/s", player.healthRegen), WHITE },
-            { "vampirismo",    TextFormat("%d", player.lifeSteal), WHITE },
-            { "raio de coleta",TextFormat("%.0f%%", player.magnetScale * 100.0f), WHITE },
+        const int labelX     = (int)area.x + padding;
+        const int valueRight = (int)(area.x + area.width) - padding;
+
+        // Os valores de fabrica, para medir o quanto se andou a partir deles em
+        // vez de repetir os numeros aqui. Mesmo recurso do upgradeStatusLine.
+        const PlayerRunStats base;
+
+        int lineY = (int)area.y + 46;
+
+        // Titulo de secao com uma regrinha fina do lado. Quatorze linhas
+        // soltas eram uma parede: agrupadas, o olho acha o que procura.
+        auto section = [&](const char* name, bool first) {
+            if (!first)
+                lineY += headerAbove;
+
+            DrawText(name, labelX, lineY, headerFont, Fade(GOLD, 0.8f));
+
+            const float ruleY = (float)lineY + headerFont * 0.5f;
+            const float ruleX = (float)labelX + MeasureText(name, headerFont) + 10.0f;
+
+            DrawLineEx((Vector2){ ruleX, ruleY },
+                       (Vector2){ (float)valueRight, ruleY },
+                       1.0f, Fade(GOLD, 0.2f));
+
+            lineY += headerFont + headerBelow;
         };
-        const int statCount = (int)(sizeof(stats) / sizeof(stats[0]));
 
-        const int lineHeight = 21;
-        int lineY = (int)area.y + 48;
+        // Uma linha: rotulo na esquerda, valor encostado na direita para a
+        // coluna de numeros ficar alinhada.
+        auto stat = [&](const char* label, const char* value, Color color) {
+            DrawText(label, labelX, lineY, statFont, Fade(WHITE, 0.55f));
+            DrawText(value, valueRight - MeasureText(value, statFont), lineY,
+                     statFont, color);
 
-        for (int i = 0; i < statCount; i++) {
-            DrawText(stats[i].label, (int)area.x + 18, lineY, 16, Fade(WHITE, 0.6f));
+            lineY += statStep;
+        };
 
-            // Valor encostado na direita: a coluna de numeros fica alinhada e
-            // da para comparar de relance.
-            DrawText(stats[i].value,
-                (int)(area.x + area.width - 18) - MeasureText(stats[i].value, 16),
-                lineY, 16, stats[i].color);
+        // Cinza para o que o player ainda nao tem: distingue de relance "nao
+        // peguei" de "peguei e e isso".
+        const Color vazio   = Fade(WHITE, 0.3f);
+        const Color fisico  = { 255, 170, 90, 255 };
+        const Color magico  = { 170, 140, 255, 255 };
 
-            lineY += lineHeight;
-        }
+        // ---------------- DANO ----------------
+        // Primeiro e colorido: e a pergunta que faz o player abrir o quadro.
+        section("DANO", true);
 
-        lineY += 8;
-        DrawLineEx((Vector2){ area.x + 18, (float)lineY },
-                   (Vector2){ area.x + area.width - 18, (float)lineY },
-                   1.0f, Fade(WHITE, 0.25f));
-        lineY += 12;
+        // A MESMA conta do disparo (attackPower x damageScale), e nao o
+        // attackPower cru: se algum dia o damageScale voltar a ser mexido, o
+        // quadro acompanha sozinho em vez de mentir.
+        stat("dano por bala",
+             TextFormat("%d", (int)(player.attackPower * player.damageScale)),
+             fisico);
 
-        DrawText(TextFormat("PODERES  %d / %d",
-                 GAME.powers.usedSlots(), powerSlotCount),
-            (int)area.x + 18, lineY, 16, (Color){ 200, 150, 255, 255 });
-        lineY += lineHeight + 2;
+        stat("ataque magico", TextFormat("%d", player.magicPower), magico);
+
+        // Machado e investida agora escalam com o ataque fisico. Antes eram
+        // numeros fixos (30 e 25/50/75) contra inimigo que multiplica a vida
+        // por 3 na run, e o quadro dizia "ataque fisico" para um stat que so
+        // mexia na bala.
+        if (GAME.axeOwned)
+            stat("machado", TextFormat("%d por golpe", axeDamage(player)), fisico);
+        else
+            stat("machado", "nao tem", vazio);
+
+        const int dashHit = dashHitDamage(player);
+
+        if (dashHit > 0)
+            stat("investida (dash)", TextFormat("%d por inimigo", dashHit), fisico);
+        else
+            stat("investida (dash)", "nao fere", vazio);
+
+        if (player.lifeSteal > 0)
+            stat("vida por morte", TextFormat("+%d", player.lifeSteal), WHITE);
+        else
+            stat("vida por morte", "nenhuma", vazio);
+
+        // ---------------- DEFENSIVO ----------------
+        section("DEFENSIVO", false);
+
+        stat("vida", TextFormat("%d / %d", player.healthPoints,
+                                player.maxHealthPoints), WHITE);
+
+        // A defesa corta uma porcentagem do dano recebido, entao e assim que
+        // ela aparece: "defesa 12" nao dizia de que 12 se tratava.
+        if (player.defense > 0)
+            stat("dano recebido", TextFormat("-%d%%", player.defense), WHITE);
+        else
+            stat("dano recebido", "cheio", vazio);
+
+        if (player.healthRegen > 0.0f)
+            stat("regeneracao", TextFormat("+%.1f por seg", player.healthRegen), WHITE);
+        else
+            stat("regeneracao", "nenhuma", vazio);
+
+        // ---------------- TIRO ----------------
+        section("TIRO", false);
+
+        // "disparo", e nao "tiro": com o leque da ESCOPETA um disparo solta
+        // varias balas, e "tiros por seg" nao dizia qual dos dois era.
+        stat("cadencia",
+             TextFormat("%.2f disparo/s", player.attackDelay > 0.0f
+                        ? 1.0f / player.attackDelay : 0.0f), WHITE);
+
+        stat("balas por disparo", TextFormat("%d", player.projectileCount), WHITE);
+
+        // Perfuracao conta inimigos A MAIS, igual a carta: "perfuracao 0" se
+        // lia como "a bala nao acerta ninguem".
+        if (player.projectilePierce > 0)
+            stat("atravessa", TextFormat("+%d inimigos", player.projectilePierce), WHITE);
+        else
+            stat("atravessa", "nao atravessa", vazio);
+
+        // Em % do padrao, como a carta diz. Pixel percorrido nao e unidade que
+        // o player tenha como julgar.
+        const int rangeBonus = base.projectileRange > 0.0f
+            ? (int)roundf((player.projectileRange / base.projectileRange - 1.0f) * 100.0f)
+            : 0;
+
+        if (rangeBonus != 0)
+            stat("alcance", TextFormat("+%d%%", rangeBonus), WHITE);
+        else
+            stat("alcance", "padrao", vazio);
+
+        // ---------------- MOVIMENTO ----------------
+        section("MOVIMENTO", false);
+
+        // Absoluto E o quanto subiu: o absoluto e o que compara com a
+        // velocidade do inimigo (zumbi 2,0, lobo 3,5), e o ganho e o que
+        // conversa com a carta.
+        const float speedBonus = player.speed - base.speed;
+
+        if (speedBonus > 0.05f)
+            stat("velocidade", TextFormat("%.1f  (+%.1f)", player.speed, speedBonus), WHITE);
+        else
+            stat("velocidade", TextFormat("%.1f", player.speed), WHITE);
+
+        stat("dash a cada", TextFormat("%.1fs", player.dashCooldown), WHITE);
+
+        const int magnetBonus =
+            (int)roundf((player.magnetScale - base.magnetScale) * 100.0f);
+
+        if (magnetBonus != 0)
+            stat("raio de coleta", TextFormat("+%d%%", magnetBonus), WHITE);
+        else
+            stat("raio de coleta", "padrao", vazio);
+
+        // ---------------- PODERES ----------------
+        // Buffer proprio em vez de TextFormat: o titulo e lido duas vezes
+        // dentro do section (MeasureText e DrawText), e aqui o ponteiro
+        // atravessa uma chamada de funcao. Funciona com TextFormat hoje, mas e
+        // justo o tipo de ponteiro emprestado que criou o bug aqui em cima.
+        char powersTitle[48];
+        snprintf(powersTitle, sizeof(powersTitle), "PODERES  %d / %d",
+                 GAME.powers.usedSlots(), powerSlotCount);
+
+        section(powersTitle, false);
 
         bool anyPower = false;
 
@@ -2474,18 +2627,18 @@ int main() {
 
             anyPower = true;
 
-            DrawText(POWERS[i].name, (int)area.x + 18, lineY, 16, Fade(WHITE, 0.75f));
+            // O dano por acerto e o que torna o "ataque magico" legivel: ele
+            // sozinho e multiplicador, e poder nenhum causa exatamente aquele
+            // numero (o CHICOTE bate 0,70x e o RELAMPAGO 1,40x no nivel 1).
+            const int hit = powerHitDamage(i, GAME.powers.level[i], player.magicPower);
 
-            const char* levelText = TextFormat("nivel %d", GAME.powers.level[i]);
-            DrawText(levelText,
-                (int)(area.x + area.width - 18) - MeasureText(levelText, 16),
-                lineY, 16, WHITE);
-
-            lineY += lineHeight;
+            stat(POWERS[i].name,
+                 TextFormat("nivel %d, %d por acerto", GAME.powers.level[i], hit),
+                 magico);
         }
 
         if (!anyPower)
-            DrawText("nenhum ainda", (int)area.x + 18, lineY, 16, Fade(WHITE, 0.4f));
+            stat("nenhum ainda", "", vazio);
     };
 
     // Fica abaixo das cartas e so responde depois que uma delas e marcada.
@@ -2494,7 +2647,10 @@ int main() {
     // Abre e fecha o quadro de status por cima da tela de melhoria. No canto,
     // longe das cartas: quem nao quiser nem repara que existe.
     const Rectangle levelUpStatsButton = { 40.0f, 548.0f, 210.0f, 44.0f };
-    const Rectangle levelUpStatsPanel = { 390.0f, 70.0f, 500.0f, 560.0f };
+    // Mesma altura da versao da pausa, pelo mesmo motivo. Comeca em x=384, que
+    // deixa o proprio botao VER STATUS (x 40..250) de fora - senao abrir o
+    // quadro cobriria o botao de fechar.
+    const Rectangle levelUpStatsPanel = { 384.0f, 58.0f, 512.0f, 588.0f };
 
     // Sorteia 3 melhorias DISTINTAS entre as disponiveis e abre a tela. Nao
     // mexe no worldTimeScale: o congelamento vem do proprio gameState, que e
@@ -2569,7 +2725,11 @@ int main() {
     const Rectangle pauseWindow = { 440.0f, 150.0f, 400.0f, 420.0f };
     // Alto o bastante para o pior caso: 14 linhas de stat mais os seis
     // poderes no nivel maximo (511px de conteudo).
-    const Rectangle pauseStatsPanel = { 860.0f, 86.0f, 390.0f, 548.0f };
+    // Cresceu junto com o conteudo: com as secoes separando os grupos, o pior
+    // caso (19 linhas, 5 titulos, os 4 slots de poder cheios) pede 579px. Fica
+    // ao LADO da janela de pausa, com 12px de folga, entao os botoes dela
+    // continuam livres.
+    const Rectangle pauseStatsPanel = { 852.0f, 58.0f, 398.0f, 588.0f };
     const Rectangle resumeButton = { 490.0f, 260.0f, 300.0f, 55.0f };
     const Rectangle restartButton = { 490.0f, 330.0f, 300.0f, 55.0f };
     const Rectangle menuButton = { 490.0f, 400.0f, 300.0f, 55.0f };
@@ -2962,6 +3122,7 @@ int main() {
         GAME.bossScreenPending = false;
         GAME.bankedGold = 0;
         GAME.killsSinceBank = 0;
+        GAME.respawnCarry = 0.0f;
         GAME.revivesLeft = player.reviveLevel;   // recarrega a cada run
         GAME.victoryLaps = 0;
         GAME.victoryElapsed = 0.0f;
@@ -3123,9 +3284,9 @@ int main() {
                 quitRequested = true;
             }
 
-            // CTRL+F10 apaga o save. So no menu principal: no meio de uma run
+            // CTRL+F12 apaga o save. So no menu principal: no meio de uma run
             // isso tiraria os upgrades que a partida esta usando. O CTRL junto
-            // evita perder tudo num F10 sem querer.
+            // evita perder tudo num F12 sem querer.
             // F10 e nao F12: a raylib usa F12 para tirar screenshot por conta
             // propria, e nao da para desligar isso sem recompilar a biblioteca.
             // Quem fosse apagar o save enchia a pasta do jogo de png.
@@ -3434,8 +3595,16 @@ int main() {
             GAME.spawnTimer -= getWorldDeltaTime();
 
             if (GAME.spawnTimer <= 0.0f) {
-                spawnNormalEnemies(GAME.enemies,
-                    enemySpawnBatch(GAME.normalEnemiesKilled, GAME.run.elapsed));
+                // A leva nao tem tamanho proprio: ela preenche uma fatia do que
+                // falta para a populacao-alvo da dificuldade. Horda cheia, leva
+                // vazia.
+                const int target = enemyTargetPopulation(
+                    DIFFICULTIES[GAME.difficulty],
+                    GAME.normalEnemiesKilled, GAME.run.elapsed);
+
+                const int missing = target - countLivingEnemies(GAME.enemies);
+
+                spawnNormalEnemies(GAME.enemies, enemyWaveSize(missing), target);
 
                 // Conta o intervalo novo a partir de ZERO, e nao somando no
                 // que sobrou: com o intervalo encurtando, um saldo negativo
@@ -3593,6 +3762,11 @@ int main() {
                     const Rectangle dashBox =
                         getHitbox(player.body.position, player.body.collider);
 
+                    // Escala com o ataque fisico: no attackPower de fabrica da
+                    // os mesmos 25/50/75 de antes. Fora do laco porque nao
+                    // muda de inimigo para inimigo.
+                    const int dashDamageNow = dashHitDamage(player);
+
                     for (Enemy& enemy : GAME.enemies) {
                         if (enemy.enemyState == EnemyState::DYING || enemy.hitByCurrentDash)
                             continue;
@@ -3601,7 +3775,7 @@ int main() {
                             getHitbox(enemy.body.position, enemy.body.collider);
 
                         if (CheckCollisionRecs(dashBox, enemyBox)) {
-                            enemy.healthPoints -= player.dashDamage;
+                            enemy.healthPoints -= dashDamageNow;
                             enemy.lastHitWasShrapnel = false;
                             enemy.hitFlashTimer = enemyHitFlashTime;
                             enemy.hitAnimTimer = enemyHitAnimTime;
@@ -4309,7 +4483,7 @@ int main() {
                                 Vector2DotProduct(attackDirection, enemyDirection);
 
                             if (directionDot >= attackCos) {
-                                enemy.healthPoints -= axeAttackDamage;
+                                enemy.healthPoints -= axeDamage(player);
                                 enemy.lastHitWasShrapnel = false;
                                 enemy.hitFlashTimer = enemyHitFlashTime;
                                 enemy.hitAnimTimer = enemyHitAnimTime;
@@ -4606,19 +4780,40 @@ int main() {
                 }
             }
 
+            // Alvo de populacao deste frame, usado pela reposicao abaixo. Vale
+            // para o trecho com chefe vivo tambem: ali as mortes nao contam,
+            // mas o relogio da run continua, entao o alvo segue subindo.
+            const int killTargetPopulation = enemyTargetPopulation(
+                DIFFICULTIES[GAME.difficulty],
+                GAME.normalEnemiesKilled, GAME.run.elapsed);
+
             for (int i = 0; i < normalEnemiesKilledThisFrame; i++) {
+                // ---- REPOSICAO PARCIAL ----
+                // So uma FRACAO das mortes volta na hora, e nunca acima do
+                // alvo. Em 1 por morte (como era) a horda nunca encolhia: cada
+                // morte repunha a si mesma, as levas so somavam, e limpar a
+                // volta com um poder nao dava alivio porque tudo voltava no
+                // mesmo frame. O resto da fracao fica guardado ate fechar um
+                // inimigo inteiro.
+                GAME.respawnCarry += enemyRespawnPerKill;
+
+                const int respawn = (int)GAME.respawnCarry;
+
+                if (respawn > 0) {
+                    GAME.respawnCarry -= (float)respawn;
+                    spawnNormalEnemies(GAME.enemies, respawn, killTargetPopulation);
+                }
+
                 // ---- CONTADOR CONGELADO COM CHEFE VIVO ----
                 // Com chefe na tela, matar inimigo normal nao soma. Sem isto o
                 // player podia fugir do minotauro, matar cem zumbis e estourar
                 // o gatilho do proximo chefe - juntando dois (ou tres) de uma
                 // vez na tela.
                 //
-                // O respawn continua acontecendo: so a CONTAGEM para, e nao a
-                // reposicao, senao fugir do chefe esvaziaria o mapa.
-                if (GAME.bossAlive) {
-                    spawnNormalEnemies(GAME.enemies, enemiesPerKill);
+                // A reposicao acima continua valendo: so a CONTAGEM para,
+                // senao fugir do chefe esvaziaria o mapa.
+                if (GAME.bossAlive)
                     continue;
-                }
 
                 GAME.normalEnemiesKilled++;
                 GAME.killsSinceBank++;   // alimenta a rampa do ouro
@@ -4632,11 +4827,6 @@ int main() {
                     // Ja marca aqui: o chefe nasceu neste instante e as mortes
                     // do mesmo frame nao podem continuar contando.
                     GAME.bossAlive = true;
-                } else {
-                    // Reposicao do que morreu. A escalada da run nao mora mais
-                    // aqui: ela esta nas levas por tempo, que vem cada vez mais
-                    // seguidas e maiores. Aqui so repoe o que saiu.
-                    spawnNormalEnemies(GAME.enemies, enemiesPerKill);
                 }
             }
 
@@ -5168,19 +5358,17 @@ int main() {
                 );
 
                 // Aviso do reset e a confirmacao de que ele aconteceu. Sem isso
-                // o CTRL+F10 apaga tudo sem dar nenhum sinal na tela.
+                // o CTRL+F12 apaga tudo sem dar nenhum sinal na tela.
                 // Preso ao menuButtonsActive: com as configuracoes abertas por
                 // cima, a tecla nao responde, entao a dica nao deve aparecer.
                 if (menuButtonsActive)
-                    DrawText("CTRL+F10 - Resetar o save",
+                    DrawText("CTRL+F12 - Resetar o save",
                         10, GAME.screen.Height - 28, 18, Fade(WHITE, 0.6f));
 
-                if (menuButtonsActive && saveResetMessageTimer > 0.0f) {
-                    DrawRectangle(GAME.screen.Center.x - MeasureText("SAVE RESETADO", 24) / 2 - 10, GAME.screen.Center.y - 5, MeasureText("SAVE RESETADO", 24) + 20, 30, BLACK);
+                if (menuButtonsActive && saveResetMessageTimer > 0.0f)
                     DrawText("SAVE RESETADO",
                         (int)GAME.screen.Center.x - MeasureText("SAVE RESETADO", 24) / 2,
-                        (int)GAME.screen.Center.y, 24, GOLD);
-                }
+                        (int)GAME.screen.Center.y + 210, 24, GOLD);
             } else if (GAME.gameState == DIFFICULTY) {
                 // ---- TELA DE ESCOLHA DE DIFICULDADE ----
                 DrawTexturePro(
@@ -6532,26 +6720,27 @@ int main() {
                 const int minutes = (int)(GAME.run.elapsed / 60.0f);
                 const int seconds = (int)GAME.run.elapsed % 60;
 
-                struct VictoryLine { const char* label; const char* value; };
-
-                const VictoryLine summary[] = {
-                    { "tempo",            TextFormat("%d:%02d", minutes, seconds) },
-                    { "nivel alcancado",  TextFormat("%d", GAME.run.level) },
-                    { "inimigos mortos",  TextFormat("%d", GAME.normalEnemiesKilled) },
-                    { "ouro da run",      TextFormat("%d",
-                                              GAME.bankedGold + GAME.runGold) },
-                    { "poderes",          TextFormat("%d / %d",
-                                              GAME.powers.usedSlots(), powerSlotCount) }
-                };
-
+                // Uma linha por vez, e NAO um array montado antes do desenho:
+                // o TextFormat do raylib so tem quatro buffers rotativos, e as
+                // cinco linhas daqui guardadas de uma vez faziam a primeira
+                // ("tempo") mostrar o valor da ultima ("poderes"). Era o mesmo
+                // defeito do quadro de status.
                 int summaryY = 296;
 
-                for (int i = 0; i < 5; i++) {
-                    DrawText(summary[i].label, 380, summaryY, 20, Fade(WHITE, 0.75f));
-                    DrawText(summary[i].value,
-                        900 - MeasureText(summary[i].value, 20), summaryY, 20, WHITE);
+                auto victoryLine = [&](const char* label, const char* value) {
+                    DrawText(label, 380, summaryY, 20, Fade(WHITE, 0.75f));
+                    DrawText(value, 900 - MeasureText(value, 20), summaryY, 20, WHITE);
                     summaryY += 30;
-                }
+                };
+
+                victoryLine("tempo", TextFormat("%d:%02d", minutes, seconds));
+                victoryLine("nivel alcancado", TextFormat("%d", GAME.run.level));
+                victoryLine("inimigos mortos",
+                            TextFormat("%d", GAME.normalEnemiesKilled));
+                victoryLine("ouro da run",
+                            TextFormat("%d", GAME.bankedGold + GAME.runGold));
+                victoryLine("poderes", TextFormat("%d / %d",
+                            GAME.powers.usedSlots(), powerSlotCount));
 
                 const Vector2 victoryCursor = GetMousePosition();
 
@@ -6654,10 +6843,24 @@ int main() {
                 const int wouldKeep =
                     GAME.bankedGold + (int)(GAME.runGold * keepRatio);
 
-                const char* keepText = (keepRatio >= 1.0f)
-                    ? TextFormat("%d garantido", wouldKeep)
-                    : TextFormat("%d se morrer agora (%d%%)",
-                                 wouldKeep, (int)(keepRatio * 100.0f));
+                // Tres estados, e o do meio e o importante: quando a rampa bate
+                // no teto ela PARA de subir, e sem uma palavra explicando isso
+                // o player ve o numero travar e acha que e bug. A linha diz de
+                // onde vem o resto.
+                //
+                // A margem no comparativo e porque o passo da rampa nao fecha
+                // exato em binario: 0,50 + 0,004*100 pode cair um fio abaixo
+                // de 0,90.
+                const char* keepText;
+
+                if (keepRatio >= 1.0f)
+                    keepText = TextFormat("%d garantido", wouldKeep);
+                else if (keepRatio >= runGoldBossKeep - 0.0005f)
+                    keepText = TextFormat("%d se morrer agora (%d%%) - matar o chefe garante o resto",
+                                          wouldKeep, (int)(keepRatio * 100.0f));
+                else
+                    keepText = TextFormat("%d se morrer agora (%d%%)",
+                                          wouldKeep, (int)(keepRatio * 100.0f));
 
                 DrawText(keepText, 14, 80, 14,
                     keepRatio >= 1.0f ? Fade(GOLD, 0.8f) : Fade(WHITE, 0.55f));
