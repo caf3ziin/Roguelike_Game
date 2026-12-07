@@ -4,8 +4,8 @@
 #include "skillTreeDescriptions.h"
 #include "worldGeneration.h"
 #include "runProgression.h"   // xp, nivel e melhorias da run
-#include "Pathfinding.h"      // A* e linha de visada, para a perseguicao
-#include "Powers.h"           // poderes da run: o eixo que fere varios de uma vez
+#include "pathfinding.h"      // A* e linha de visada, para a perseguicao
+#include "powers.h"           // poderes da run: o eixo que fere varios de uma vez
 #include <algorithm>   // sort, para a ordenacao por Y do desenho
 #include <math.h>
 #include <stdio.h>   // sscanf, para ler o settings.txt; remove, para apagar o save
@@ -43,6 +43,7 @@ using namespace std;
 #include "uiLayout.h"
 #include "tuning.h"
 #include "instructionsContent.h"
+#include "powersRuntime.h"   // os seis poderes rodando contra os inimigos
 
 
 
@@ -2878,221 +2879,14 @@ int main() {
                 }
 
                 // ---------------- PODERES ----------------
-                // Tudo que fere varios inimigos de uma vez mora aqui. O
-                // ESTILHACO e a excecao: ele dispara na morte, entao esta no
-                // laco de limpeza.
+                // Os seis poderes, um frame por vez: relogios, alvos e dano.
+                // Mora no powersRuntime.cpp, e o header dele explica por que
+                // nao foi para dentro do Powers.cpp.
                 //
-                // Nenhum poder mata ninguem por conta propria: todos so tiram
-                // vida, e quem percebe a morte e o laco de limpeza, mais
-                // adiante. Um caminho so para morrer significa que ouro, xp,
-                // contagem e estilhaco funcionam igual venha o golpe de onde
-                // vier.
-                if (GAME.gameState == PLAYING) {
-                    PowerRuntime& powers = GAME.powers;
-                    const float delta = getWorldDeltaTime();
-
-                    // Os relogios do que ja foi disparado correm sempre, mesmo
-                    // sem o poder: assim o ultimo efeito na tela termina de
-                    // desenhar em vez de ficar congelado.
-                    powers.auraFlash      = fmaxf(0.0f, powers.auraFlash - delta);
-                    powers.lightningFlash = fmaxf(0.0f, powers.lightningFlash - delta);
-                    powers.shrapnelFlash  = fmaxf(0.0f, powers.shrapnelFlash - delta);
-                    powers.shrapnelTimer  = fmaxf(0.0f, powers.shrapnelTimer - delta);
-                    powers.dragonFlash    = fmaxf(0.0f, powers.dragonFlash - delta);
-                    powers.whipFlash      = fmaxf(0.0f, powers.whipFlash - delta);
-
-                    for (Enemy& enemy : GAME.enemies)
-                        enemy.orbitHitTimer = fmaxf(0.0f, enemy.orbitHitTimer - delta);
-
-                    // ---- ORBITA ----
-                    const int orbitLevel = powers.level[POWER_ORBIT];
-
-                    if (orbitLevel > 0) {
-                        powers.orbitAngle += orbitSpeed[orbitLevel - 1] * delta;
-
-                        const int orbs = orbitOrbCount[orbitLevel - 1];
-                        const float radius = orbitRadius[orbitLevel - 1];
-                        const int damage = powerDamage(orbitDamageScale[orbitLevel - 1]);
-
-                        for (int orb = 0; orb < orbs; orb++) {
-                            const float angle =
-                                powers.orbitAngle + (2.0f * PI * orb) / orbs;
-
-                            const Vector2 orbPosition = {
-                                playerCenter.x + cosf(angle) * radius,
-                                playerCenter.y + sinf(angle) * radius
-                            };
-
-                            for (Enemy& enemy : GAME.enemies) {
-                                if (enemy.enemyState == EnemyState::DYING)
-                                    continue;
-
-                                if (enemy.orbitHitTimer > 0.0f)
-                                    continue;
-
-                                if (Vector2Distance(orbPosition, enemy.body.position) <=
-                                    orbitOrbSize + 16.0f) {
-                                    damageEnemyFromPower(enemy, damage);
-                                    enemy.orbitHitTimer = orbitHitCooldown;
-                                }
-                            }
-                        }
-                    }
-
-                    // ---- AURA ----
-                    const int auraLevel = powers.level[POWER_AURA];
-
-                    if (auraLevel > 0) {
-                        powers.auraTimer -= delta;
-
-                        if (powers.auraTimer <= 0.0f) {
-                            powers.auraTimer = auraTickTime[auraLevel - 1];
-                            powers.auraFlash = auraTickTime[auraLevel - 1] * 0.5f;
-
-                            const float radius = auraRadius[auraLevel - 1];
-                            const int damage = powerDamage(auraDamageScale[auraLevel - 1]);
-
-                            for (Enemy& enemy : GAME.enemies) {
-                                if (enemy.enemyState == EnemyState::DYING)
-                                    continue;
-
-                                if (Vector2Distance(playerCenter, enemy.body.position) <= radius)
-                                    damageEnemyFromPower(enemy, damage);
-                            }
-                        }
-                    }
-
-                    // ---- RELAMPAGO ----
-                    const int lightningLevel = powers.level[POWER_LIGHTNING];
-
-                    if (lightningLevel > 0) {
-                        powers.lightningTimer -= delta;
-
-                        if (powers.lightningTimer <= 0.0f) {
-                            powers.lightningTimer = lightningInterval[lightningLevel - 1];
-
-                            const int damage =
-                                powerDamage(lightningDamageScale[lightningLevel - 1]);
-                            const int strikes = lightningTargets[lightningLevel - 1];
-
-                            // Sorteia entre os que estao no alcance, em vez de
-                            // pegar sempre o mais perto: do contrario o raio
-                            // viraria um segundo tiro, mirando sempre o mesmo.
-                            int candidates[256];
-                            int candidateCount = 0;
-
-                            for (int e = 0; e < (int)GAME.enemies.size() &&
-                                            candidateCount < 256; e++) {
-                                const Enemy& enemy = GAME.enemies[e];
-
-                                if (enemy.enemyState == EnemyState::DYING)
-                                    continue;
-
-                                if (Vector2Distance(playerCenter, enemy.body.position) <=
-                                    lightningRange)
-                                    candidates[candidateCount++] = e;
-                            }
-
-                            for (int strike = 0; strike < strikes && candidateCount > 0; strike++) {
-                                uniform_int_distribution<int> ranTarget(0, candidateCount - 1);
-                                const int picked = ranTarget(gen);
-
-                                Enemy& target = GAME.enemies[candidates[picked]];
-                                damageEnemyFromPower(target, damage);
-
-                                powers.lightningTo = target.body.position;
-                                powers.lightningFlash = lightningFlashTime;
-
-                                candidates[picked] = candidates[--candidateCount];
-                            }
-                        }
-                    }
-
-                    // ---- SOPRO DE DRAGAO ----
-                    const int dragonLevel = powers.level[POWER_DRAGON_BREATH];
-
-                    if (dragonLevel > 0) {
-                        powers.dragonTimer -= delta;
-
-                        if (powers.dragonTimer <= 0.0f) {
-                            powers.dragonTimer = dragonInterval[dragonLevel - 1];
-                            powers.dragonFlash = dragonFlashTime;
-
-                            // Direcao do mouse no mundo: e o unico poder que o
-                            // player aponta.
-                            const Vector2 aim = GetScreenToWorld2D(GetMousePosition(), camera);
-                            Vector2 direction = Vector2Subtract(aim, playerCenter);
-
-                            if (Vector2Length(direction) < 0.001f)
-                                direction = { 1.0f, 0.0f };
-
-                            direction = Vector2Normalize(direction);
-                            powers.dragonDirection = direction;
-
-                            const float range = dragonRange[dragonLevel - 1];
-                            const int damage = powerDamage(dragonDamageScale[dragonLevel - 1]);
-                            const float cosLimit = cosf(dragonHalfAngle * DEG2RAD);
-
-                            for (Enemy& enemy : GAME.enemies) {
-                                if (enemy.enemyState == EnemyState::DYING)
-                                    continue;
-
-                                const Vector2 toEnemy =
-                                    Vector2Subtract(enemy.body.position, playerCenter);
-                                const float distance = Vector2Length(toEnemy);
-
-                                if (distance > range || distance < 0.001f)
-                                    continue;
-
-                                // Dentro do cone: o produto escalar entre a
-                                // direcao do sopro e a direcao do inimigo da o
-                                // cosseno do angulo entre os dois. Comparar
-                                // cossenos evita um acos por inimigo.
-                                const Vector2 toEnemyNormalized =
-                                    Vector2Scale(toEnemy, 1.0f / distance);
-
-                                if (Vector2DotProduct(direction, toEnemyNormalized) >= cosLimit)
-                                    damageEnemyFromPower(enemy, damage);
-                            }
-                        }
-                    }
-
-                    // ---- CHICOTE ----
-                    const int whipLevel = powers.level[POWER_WHIP];
-
-                    if (whipLevel > 0) {
-                        powers.whipTimer -= delta;
-
-                        if (powers.whipTimer <= 0.0f) {
-                            powers.whipTimer = whipInterval[whipLevel - 1];
-                            powers.whipFlash = whipFlashTime;
-
-                            const float length = whipLength[whipLevel - 1];
-                            const int damage = powerDamage(whipDamageScale[whipLevel - 1]);
-
-                            // Bate dos dois lados ao mesmo tempo: dois
-                            // retangulos deitados, um para cada lado.
-                            const Rectangle lashes[2] = {
-                                { playerCenter.x, playerCenter.y - whipHeight / 2.0f,
-                                  length, whipHeight },
-                                { playerCenter.x - length, playerCenter.y - whipHeight / 2.0f,
-                                  length, whipHeight }
-                            };
-
-                            for (Enemy& enemy : GAME.enemies) {
-                                if (enemy.enemyState == EnemyState::DYING)
-                                    continue;
-
-                                const Rectangle hitbox =
-                                    getHitbox(enemy.body.position, enemy.body.collider);
-
-                                if (CheckCollisionRecs(lashes[0], hitbox) ||
-                                    CheckCollisionRecs(lashes[1], hitbox))
-                                    damageEnemyFromPower(enemy, damage);
-                            }
-                        }
-                    }
-                }
+                // O rumo do mouse vai convertido para o mundo AQUI, porque a
+                // camera e daqui: o modulo dos poderes nao sabe que ela existe.
+                updatePowers(playerCenter,
+                             GetScreenToWorld2D(GetMousePosition(), camera));
 
                 // ---------------- XP NO CHAO ----------------
                 // Mesma mecanica do ouro, com ima um pouco maior e puxada mais

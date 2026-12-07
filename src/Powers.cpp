@@ -1,4 +1,4 @@
-#include "Powers.h"
+#include "powers.h"
 
 #include <stdio.h>    // snprintf
 #include <string.h>
