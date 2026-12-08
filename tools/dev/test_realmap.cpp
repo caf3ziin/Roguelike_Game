@@ -1,5 +1,5 @@
 // O teste que vale: o mapa DE VERDADE, gerado pelo worldGeneration do jogo.
-#include "Pathfinding.h"
+#include "pathfinding.h"
 #include "worldGeneration.h"
 #include <cstdio>
 #include <vector>

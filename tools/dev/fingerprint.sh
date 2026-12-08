@@ -40,7 +40,7 @@ fi
 
 # Os .cpp do jogo que existirem viram dependencia; os novos entram sozinhos.
 deps=""
-for d in runProgression Powers Pathfinding skillTreeDescriptions worldGeneration \
+for d in runProgression powers pathfinding skillTreeDescriptions worldGeneration \
          gameState worldCollision sprites enemies combat economy saveFile userInterface; do
   [ -f "$SRC/$d.cpp" ] && deps="$deps $SRC/$d.cpp"
 done
@@ -49,7 +49,7 @@ done
 # duplicata com as do preMain.inc.
 if [ "$modo" = "antigo" ]; then
   deps=""
-  for d in runProgression Powers Pathfinding skillTreeDescriptions worldGeneration; do
+  for d in runProgression powers pathfinding skillTreeDescriptions worldGeneration; do
     [ -f "$SRC/$d.cpp" ] && deps="$deps $SRC/$d.cpp"
   done
 fi

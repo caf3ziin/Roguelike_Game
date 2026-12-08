@@ -1,6 +1,6 @@
 #include "skillTreeDescriptions.h"
 #include "runProgression.h"
-#include "Powers.h"
+#include "powers.h"
 #include <cstdio>
 #include <cstring>
 int fails=0;

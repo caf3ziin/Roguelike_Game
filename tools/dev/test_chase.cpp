@@ -1,6 +1,6 @@
 // Simula o laco de perseguicao do main.cpp: visada livre anda reto, sem visada
 // segue o caminho do A*, com cota por frame e recalculo por prazo.
-#include "Pathfinding.h"
+#include "pathfinding.h"
 #include <cstdio>
 #include <vector>
 #include <cmath>

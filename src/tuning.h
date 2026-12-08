@@ -11,7 +11,7 @@
 //   tuning.h             - sensacao: tempo de animacao, tamanho, coleta
 //   runProgression.h     - BALANCEAMENTO: vida, dano, custo, dificuldade, ouro
 //   uiLayout.h           - POSICAO de janela, painel e botao na tela
-//   Powers.h             - os seis poderes e as escalas de cada nivel
+//   powers.h             - os seis poderes e as escalas de cada nivel
 //
 // Mexer aqui muda a textura do jogo sem mexer no equilibrio. Mexer no
 // runProgression.h muda o equilibrio.

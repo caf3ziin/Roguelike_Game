@@ -20,11 +20,11 @@ ok=0; fail=0
 for t in test_*.cpp; do
   n=$(basename "$t" .cpp)
   deps=""
-  for d in runProgression Powers Pathfinding skillTreeDescriptions worldGeneration; do
+  for d in runProgression powers pathfinding skillTreeDescriptions worldGeneration; do
     grep -q "$d.h" "$t" && deps="$deps $SRC/$d.cpp"
   done
   # Os .cpp do jogo usam TextFormat; os stubs cobrem isso fora da janela.
-  # Qualquer teste que puxe Powers.h ou um .cpp do jogo pode precisar do
+  # Qualquer teste que puxe powers.h ou um .cpp do jogo pode precisar do
   # TextFormat; o worldGeneration usa tambem GetRandomValue, que mora no stub
   # maior.
   case " $deps $t " in

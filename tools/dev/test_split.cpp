@@ -1,5 +1,5 @@
 #include "runProgression.h"
-#include "Powers.h"
+#include "powers.h"
 #include "skillTreeDescriptions.h"
 #include <cstdio>
 #include <cstring>

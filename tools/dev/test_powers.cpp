@@ -1,4 +1,4 @@
-#include "Powers.h"
+#include "powers.h"
 #include "runProgression.h"
 #include <cstdio>
 #include <cstring>

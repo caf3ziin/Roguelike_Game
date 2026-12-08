@@ -4,16 +4,16 @@
 // Os relogios, os alvos e o dano dos seis poderes, um frame por vez. Este
 // bloco morava dentro do main(); saiu inteiro, sem mudanca de comportamento.
 //
-// Por que NAO foi para dentro do Powers.cpp: aquele modulo e puro. Ele conhece
+// Por que NAO foi para dentro do powers.cpp: aquele modulo e puro. Ele conhece
 // as tabelas e as escalas de cada nivel, e nao conhece GAME nem player - zero
 // referencia a qualquer um dos dois. Quatro testes da suite linkam o
-// Powers.cpp sozinho (test_arvore, test_escala, test_powers, test_split), e se
+// powers.cpp sozinho (test_arvore, test_escala, test_powers, test_split), e se
 // ele passasse a precisar do gameState.cpp os quatro passariam a arrastar o
 // jogo inteiro atras; o laco de dependencias do runtests.sh nem cobre esses
-// modulos. Powers.cpp puro e o que mantem esses testes baratos.
+// modulos. powers.cpp puro e o que mantem esses testes baratos.
 //
-// E o mesmo par que o projeto ja usa em outro canto: Pathfinding.cpp e o A*
-// puro e enemies.cpp e quem o usa sabendo do jogo. Aqui, Powers.h/.cpp sao a
+// E o mesmo par que o projeto ja usa em outro canto: pathfinding.cpp e o A*
+// puro e enemies.cpp e quem o usa sabendo do jogo. Aqui, powers.h/.cpp sao a
 // tabela e a conta, e este modulo e quem roda isso contra os inimigos de
 // verdade.
 //

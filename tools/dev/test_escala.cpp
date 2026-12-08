@@ -11,7 +11,7 @@
 // dano de cada poder: ele TEM que dar o mesmo numero que o powerDamage do
 // main, senao o quadro mente.
 #include "runProgression.h"
-#include "Powers.h"
+#include "powers.h"
 #include <cstdio>
 #include <cmath>
 

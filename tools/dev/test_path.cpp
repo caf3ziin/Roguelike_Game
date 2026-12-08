@@ -1,4 +1,4 @@
-#include "Pathfinding.h"
+#include "pathfinding.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
