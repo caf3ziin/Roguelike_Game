@@ -18,7 +18,7 @@
 #define ENEMIES_H
 
 #include "gameTypes.h"
-#include "Pathfinding.h"
+#include "pathfinding.h"
 
 #include <vector>
 

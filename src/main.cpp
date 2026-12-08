@@ -146,7 +146,7 @@ int main() {
     //                     coleta de ouro, golpe do machado
     //   uiLayout.h        posicao e tamanho de janela, painel e botao
     //   runProgression.h  balanceamento: vida, dano, custo, dificuldade, ouro
-    //   Powers.h          os seis poderes e as escalas de cada nivel
+    //   powers.h          os seis poderes e as escalas de cada nivel
     // O texto da tela de instrucoes esta no instructionsContent.h.
     // O que fica aqui dentro do main() e ESTADO que muda durante a partida.
 
@@ -1384,11 +1384,29 @@ int main() {
             }
         }
         if (IsKeyPressed(KEY_F1)) GAME.debugModeON = (GAME.debugModeON + 1) % 2;
+        // ---- F2: TROCA DE SKIN (SO NO DEBUG) ----
+        // Antes isto valia sempre; agora e ferramenta de debug e exige o F1
+        // ligado, para a skin nao ser trocada no meio de uma run de verdade.
         // a skin nao muda depois que o player morre: a animacao de morte tem que
         // terminar na mesma skin em que a run foi jogada
-        if (IsKeyPressed(KEY_F2) &&
+        if (GAME.debugModeON && IsKeyPressed(KEY_F2) &&
             GAME.gameState != PLAYER_DYING && GAME.gameState != GAME_OVER)
             player.skin = (PlayerSkin)((player.skin + 1) % 3);
+
+        // ---- CTRL+U: SOBE UM NIVEL (SO NO DEBUG) ----
+        // Passa pela porta de verdade com exatamente o xp que falta, em vez de
+        // mexer em run.level na mao: assim pendingLevelUps, a tela de melhoria
+        // e o brilho do level up acontecem igual a um nivel ganho jogando. Um
+        // nivel por toque, porque grantXp ja desconta o xp antes de testar o
+        // proximo limiar.
+        //
+        // CTRL+U e nao U sozinho, pelo mesmo motivo do CTRL+F10 do save: tecla
+        // solta e facil de apertar sem querer, e aqui o estrago seria pular um
+        // nivel no meio de um teste de balanceamento.
+        if (GAME.debugModeON && GAME.gameState == PLAYING &&
+            IsKeyPressed(KEY_U) &&
+            (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)))
+            grantXp(GAME.run, xpToNextLevel(GAME.run.level) - GAME.run.xp);
 
         if (frameState == PAUSED &&
             IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -2881,7 +2899,7 @@ int main() {
                 // ---------------- PODERES ----------------
                 // Os seis poderes, um frame por vez: relogios, alvos e dano.
                 // Mora no powersRuntime.cpp, e o header dele explica por que
-                // nao foi para dentro do Powers.cpp.
+                // nao foi para dentro do powers.cpp.
                 //
                 // O rumo do mouse vai convertido para o mundo AQUI, porque a
                 // camera e daqui: o modulo dos poderes nao sabe que ela existe.
@@ -3733,6 +3751,25 @@ int main() {
                             DrawRectangle(orbX, orbY, (int)xpOrbSize, (int)xpOrbSize, SKYBLUE);
                             DrawRectangleLines(orbX, orbY, (int)xpOrbSize, (int)xpOrbSize, DARKBLUE);
                         }
+                    }
+
+                    // ---- AREA DE COLETA DO XP (SO NO DEBUG) ----
+                    // Dois circulos, os mesmos dois raios que o update usa, e
+                    // nao uma aproximacao: o de fora e onde o orbe COMECA a
+                    // ser puxado (xpMagnetRadius, que o ramo do ima multiplica
+                    // por player.magnetScale, entao ele cresce na run), e o de
+                    // dentro e onde o orbe e coletado na hora (xpPickupRadius,
+                    // fixo). Os dois saem do playerCenter, o mesmo ponto que o
+                    // laco de coleta mede - por isso o circulo nao mente.
+                    //
+                    // Fica aqui, dentro do BeginMode2D, porque e desenho no
+                    // MUNDO: no HUD o circulo nao acompanharia a camera.
+                    if (GAME.debugModeON) {
+                        const Vector2 xpCenter = Vector2Add(player.body.position,
+                                                            player.body.collider.offset);
+
+                        DrawCircleLinesV(xpCenter, xpMagnetRadius * player.magnetScale, SKYBLUE);
+                        DrawCircleLinesV(xpCenter, xpPickupRadius, DARKBLUE);
                     }
 
                     if (drawEntities) {

@@ -36,7 +36,18 @@ void damagePlayer(int rawDamage) {
     if (damage < 1)
         damage = 1;
 
-    player.healthPoints -= damage;
+    // IMORTALIDADE DO MODO DEBUG (F1). So a subtracao da vida e que nao
+    // acontece: o pisca vermelho e a invulnerabilidade curta continuam, para o
+    // golpe ainda APARECER na tela. "Mecanicamente imortal" e nao "imune ao
+    // dano" - da para ver quem bateu e quando, que e o que se quer enxergar
+    // com o debug ligado.
+    //
+    // Esta e a porta UNICA do dano no player (nenhum outro lugar do projeto
+    // subtrai player.healthPoints), entao a trava aqui cobre tudo: inimigo,
+    // chefe, o que vier depois. A morte fica inalcancavel por consequencia, e
+    // nenhuma carga de SEGUNDA CHANCE e gasta a toa.
+    if (!GAME.debugModeON)
+        player.healthPoints -= damage;
 
     player.invulnerableTimer = player.hitInvulnerability;
     player.hitFlashTimer = player.hitFlashTime;

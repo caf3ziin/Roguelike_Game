@@ -15,7 +15,7 @@
 #include "raylib.h"
 #include "raymath.h"
 #include "runProgression.h"
-#include "Powers.h"
+#include "powers.h"
 #include "worldGeneration.h"
 
 #include <vector>
