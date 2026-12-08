@@ -39,4 +39,16 @@ PathfindingGrid getPathfindingGrid();
 Vector2 chaseDirection(Enemy& enemy, bool isBoss, float deltaTime);
 void enemyMovement(std::vector<Enemy>& enemies, int enemyIndex);
 
+// Roda UM frame de um inimigo: adianta a animacao de andar, resolve o estado
+// em que ele esta (morrendo, atacando, parado, vagando ou procurando) e, no
+// fim, chama o enemyMovement. Uma chamada por inimigo por frame.
+//
+// Saiu inteiro do main(), onde era o corpo do laco de inimigos. Recebe o vetor
+// e o indice, e nao a referencia direta, pelo mesmo motivo do enemyMovement
+// logo acima: o movimento precisa enxergar os vizinhos para se afastar deles.
+//
+// O inimigo nunca e removido aqui, so marcado - quem limpa a lista e o laco de
+// limpeza do main(), e e por isso que a referencia de dentro nunca invalida.
+void updateEnemy(std::vector<Enemy>& enemies, int enemyIndex);
+
 #endif   // ENEMIES_H

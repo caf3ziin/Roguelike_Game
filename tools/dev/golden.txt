@@ -60,32 +60,32 @@ moveWithCollision (deslizando numa parede):
   tipo 5: gatilho=28.0 golpe=28.0 salta=0 windup=0.000 velSalto=0.0 salto=0.000 recupera=0.200 quadroSalto=0 quadroGolpe=2 morte=5.000
 
 -- createEnemy em cada dificuldade (semente fixa) --
-  dif=0 tipo=0 vida=24 vel=2.000 poder=5 alcance=5 estado=0 pos=(3382.0,2082.4) dist=975.8
-  dif=0 tipo=1 vida=24 vel=3.500 poder=8 alcance=5 estado=0 pos=(3291.6,2121.4) dist=877.5
-  dif=0 tipo=2 vida=14 vel=2.900 poder=4 alcance=5 estado=0 pos=(2273.6,1753.3) dist=780.3
+  dif=0 tipo=0 vida=14 vel=2.000 poder=5 alcance=5 estado=0 pos=(3382.0,2082.4) dist=975.8
+  dif=0 tipo=1 vida=17 vel=3.500 poder=8 alcance=5 estado=0 pos=(3291.6,2121.4) dist=877.5
+  dif=0 tipo=2 vida=7 vel=2.900 poder=4 alcance=5 estado=0 pos=(2273.6,1753.3) dist=780.3
   dif=0 tipo=3 vida=350 vel=1.600 poder=15 alcance=5 estado=0 pos=(1926.9,3105.2) dist=833.5
   dif=0 tipo=4 vida=630 vel=1.800 poder=20 alcance=5 estado=0 pos=(2965.1,1865.3) dist=786.9
   dif=0 tipo=5 vida=980 vel=2.000 poder=25 alcance=5 estado=0 pos=(2579.5,1702.0) dist=802.0
-  dif=1 tipo=0 vida=35 vel=2.000 poder=5 alcance=5 estado=0 pos=(3382.0,2082.4) dist=975.8
-  dif=1 tipo=1 vida=35 vel=3.500 poder=8 alcance=5 estado=0 pos=(3291.6,2121.4) dist=877.5
-  dif=1 tipo=2 vida=20 vel=2.900 poder=4 alcance=5 estado=0 pos=(2273.6,1753.3) dist=780.3
+  dif=1 tipo=0 vida=20 vel=2.000 poder=5 alcance=5 estado=0 pos=(3382.0,2082.4) dist=975.8
+  dif=1 tipo=1 vida=25 vel=3.500 poder=8 alcance=5 estado=0 pos=(3291.6,2121.4) dist=877.5
+  dif=1 tipo=2 vida=10 vel=2.900 poder=4 alcance=5 estado=0 pos=(2273.6,1753.3) dist=780.3
   dif=1 tipo=3 vida=500 vel=1.600 poder=15 alcance=5 estado=0 pos=(1926.9,3105.2) dist=833.5
   dif=1 tipo=4 vida=900 vel=1.800 poder=20 alcance=5 estado=0 pos=(2965.1,1865.3) dist=786.9
   dif=1 tipo=5 vida=1400 vel=2.000 poder=25 alcance=5 estado=0 pos=(2579.5,1702.0) dist=802.0
-  dif=2 tipo=0 vida=49 vel=2.300 poder=5 alcance=5 estado=0 pos=(3382.0,2082.4) dist=975.8
-  dif=2 tipo=1 vida=49 vel=3.700 poder=8 alcance=5 estado=0 pos=(3291.6,2121.4) dist=877.5
-  dif=2 tipo=2 vida=28 vel=3.335 poder=4 alcance=5 estado=0 pos=(2273.6,1753.3) dist=780.3
+  dif=2 tipo=0 vida=28 vel=2.300 poder=5 alcance=5 estado=0 pos=(3382.0,2082.4) dist=975.8
+  dif=2 tipo=1 vida=35 vel=3.700 poder=8 alcance=5 estado=0 pos=(3291.6,2121.4) dist=877.5
+  dif=2 tipo=2 vida=14 vel=3.335 poder=4 alcance=5 estado=0 pos=(2273.6,1753.3) dist=780.3
   dif=2 tipo=3 vida=700 vel=1.840 poder=15 alcance=5 estado=0 pos=(1926.9,3105.2) dist=833.5
   dif=2 tipo=4 vida=1260 vel=2.070 poder=20 alcance=5 estado=0 pos=(2965.1,1865.3) dist=786.9
   dif=2 tipo=5 vida=1960 vel=2.300 poder=25 alcance=5 estado=0 pos=(2579.5,1702.0) dist=802.0
 
 -- escalada da run: vida do inimigo ao longo do tempo --
-     0 mortes -> vida 35, vel 2.000
-    50 mortes -> vida 46, vel 2.000
-   100 mortes -> vida 58, vel 2.000
-   200 mortes -> vida 81, vel 2.000
-   300 mortes -> vida 105, vel 2.000
-   600 mortes -> vida 105, vel 2.000
+     0 mortes -> vida 20, vel 2.000
+    50 mortes -> vida 26, vel 2.000
+   100 mortes -> vida 33, vel 2.000
+   200 mortes -> vida 46, vel 2.000
+   300 mortes -> vida 60, vel 2.000
+   600 mortes -> vida 60, vel 2.000
 
 -- populacao: spawn em leva e contagem --
   dif=0 alvo=6 nasceram=6 vivos=6
@@ -316,4 +316,4 @@ moveWithCollision (deslizando numa parede):
     geo 3: 128.0x128.0 ancora (64.0, 128.0)
     geo 4: 128.0x128.0 ancora (64.0, 128.0)
 
-### FIM - hash 906cfcb13313f46e ###
+### FIM - hash 5a09d59f64e1a2a2 ###
