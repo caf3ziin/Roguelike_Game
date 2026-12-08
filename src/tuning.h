@@ -29,6 +29,7 @@
 inline constexpr float enemyAttackIdleTime = 0.20f;
 // enemyDeathHoldTime virou getEnemyDeathHoldTime(type): o lobo some mais
 // rapido que os outros, porque ele desvanece em vez de cair.
+inline constexpr float frameDuration = 0.1f;             // duracao de quadro geral: player andando, ouro no chao
 inline constexpr float playerDeathFrameDuration = 0.15f; // morte do player: mais lenta que os 0,1s do resto
 inline constexpr float impactFrameDuration = 0.04f;      // faisca: 4 frames em ~0,16s (tem que ser rapida)
 inline constexpr float impactSize = 32.0f;               // 16px da planilha desenhados em 32 (dobro exato)
