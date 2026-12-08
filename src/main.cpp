@@ -2567,42 +2567,12 @@ int main() {
                     }
 
                     // ---- ESTILHACO ----
-                    // Dispara na morte, e por isso mora aqui e nao no laco dos
-                    // poderes: o unico instante em que ele existe e este.
-                    //
-                    // Os vizinhos feridos podem morrer com o estouro, mas o
-                    // laco principal e que vai perceber isso no proximo frame -
-                    // entao nao ha cadeia infinita, e cada morte da no maximo
-                    // um estouro.
-                    const int shrapnelLevel = GAME.powers.level[POWER_SHRAPNEL];
-
-                    // Tres travas, e as tres fazem falta: a espera impede o
-                    // estouro continuo numa horda, o marcador corta a reacao em
-                    // cadeia, e a escala (agora magica) segurou o numero.
-                    if (shrapnelLevel > 0 &&
-                        GAME.powers.shrapnelTimer <= 0.0f &&
-                        !enemy.lastHitWasShrapnel) {
-                        GAME.powers.shrapnelTimer = shrapnelCooldown[shrapnelLevel - 1];
-                        const float radius = shrapnelRadius[shrapnelLevel - 1];
-                        const int damage =
-                            powerDamage(shrapnelDamageScale[shrapnelLevel - 1]);
-
-                        for (Enemy& neighbour : GAME.enemies) {
-                            if (neighbour.enemyState == EnemyState::DYING)
-                                continue;
-
-                            if (neighbour.id == enemy.id)
-                                continue;   // o proprio morto nao se fere
-
-                            if (Vector2Distance(neighbour.body.position,
-                                                enemy.body.position) <= radius)
-                                damageEnemyFromPower(neighbour, damage, true);
-                        }
-
-                        GAME.powers.shrapnelAt = enemy.body.position;
-                        GAME.powers.shrapnelRadiusDrawn = radius;
-                        GAME.powers.shrapnelFlash = shrapnelFlashTime;
-                    }
+                    // Dispara no instante da morte, que e o unico em que ele
+                    // existe - por isso e chamado daqui e nao do updatePowers,
+                    // que so adianta relogio. A funcao mora no powersRuntime.cpp,
+                    // junto do resto dos poderes, e decide sozinha se o poder
+                    // esta comprado e se as travas deixam.
+                    fireShrapnel(enemy);
 
                     // So o PRIMEIRO minotauro larga o machado. Antes era um
                     // "else" solto, que pegava tudo que nao fosse zumbi - e com
@@ -4713,7 +4683,20 @@ int main() {
                 if (GAME.debugModeON) {
                     if (GAME.gameState == PLAYING)
                         DrawLineV(Vector2Add(GAME.screen.Center, player.projectileOffset), mouseScreen, RED);
-                    DrawText(TextFormat("seed: %u", GAME.seed), GAME.screen.Width - 180, 10, 20, WHITE);      // Debug: escreve a seed no canto da tela
+                    // A seed vai no canto INFERIOR direito. Em cima ela caia
+                    // por cima do ouro e da contagem de mortes, que ja moram
+                    // no canto superior direito.
+                    //
+                    // Alinhada pela largura MEDIDA e nao por um recuo fixo: a
+                    // seed e %u e pode chegar a dez digitos, e com recuo fixo
+                    // a maior delas sairia pela borda da tela.
+                    //
+                    // Um TextFormat so, guardado e usado em seguida - isso
+                    // cabe nos quatro buffers rotativos sem risco nenhum.
+                    const char* seedText = TextFormat("seed: %u", GAME.seed);
+                    DrawText(seedText,
+                             GAME.screen.Width - MeasureText(seedText, 20) - 10,
+                             GAME.screen.Height - 30, 20, WHITE);
                 }
             }
         EndTextureMode();

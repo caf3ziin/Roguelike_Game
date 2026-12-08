@@ -17,9 +17,10 @@
 // tabela e a conta, e este modulo e quem roda isso contra os inimigos de
 // verdade.
 //
-// O ESTILHACO ainda NAO esta aqui: ele dispara na morte do inimigo, de dentro
-// do laco de limpeza do main(), e e o proximo pedaco previsto para este
-// modulo.
+// O ESTILHACO tambem mora aqui, mas NAO dentro do updatePowers: ele nao tem
+// relogio proprio para adiantar todo frame, dispara no instante da morte de um
+// inimigo e por isso e chamado do laco de limpeza. Mesmo assunto, momento
+// diferente - dai serem duas funcoes e nao uma.
 
 #ifndef POWERS_RUNTIME_H
 #define POWERS_RUNTIME_H
@@ -47,5 +48,16 @@
 // A funcao se protege sozinha: fora do estado PLAYING ela volta sem fazer
 // nada, entao chamar de qualquer lugar do laco e seguro.
 void updatePowers(Vector2 playerCenter, Vector2 aimWorld);
+
+// Dispara o estilhaco na morte de um inimigo, se o poder estiver comprado e as
+// travas deixarem. Chamada do laco de limpeza do main(), uma vez por morte.
+//
+// Nao mata ninguem: fere os vizinhos pelo damageEnemyFromPower e deixa o
+// proprio laco de limpeza perceber as mortes no frame seguinte. E o que impede
+// cadeia infinita - cada morte da no maximo um estouro.
+//
+// enemy - o inimigo que acabou de morrer, que e o centro do estouro e fica de
+//         fora dele (ninguem se fere a si mesmo).
+void fireShrapnel(const Enemy& enemy);
 
 #endif   // POWERS_RUNTIME_H

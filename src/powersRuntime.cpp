@@ -220,3 +220,35 @@ void updatePowers(Vector2 playerCenter, Vector2 aimWorld) {
         }
     }
 }
+
+void fireShrapnel(const Enemy& enemy) {
+    const int shrapnelLevel = GAME.powers.level[POWER_SHRAPNEL];
+
+    // Tres travas, e as tres fazem falta: a espera impede o
+    // estouro continuo numa horda, o marcador corta a reacao em
+    // cadeia, e a escala (agora magica) segurou o numero.
+    if (shrapnelLevel > 0 &&
+        GAME.powers.shrapnelTimer <= 0.0f &&
+        !enemy.lastHitWasShrapnel) {
+        GAME.powers.shrapnelTimer = shrapnelCooldown[shrapnelLevel - 1];
+        const float radius = shrapnelRadius[shrapnelLevel - 1];
+        const int damage =
+            powerDamage(shrapnelDamageScale[shrapnelLevel - 1]);
+
+        for (Enemy& neighbour : GAME.enemies) {
+            if (neighbour.enemyState == EnemyState::DYING)
+                continue;
+
+            if (neighbour.id == enemy.id)
+                continue;   // o proprio morto nao se fere
+
+            if (Vector2Distance(neighbour.body.position,
+                                enemy.body.position) <= radius)
+                damageEnemyFromPower(neighbour, damage, true);
+        }
+
+        GAME.powers.shrapnelAt = enemy.body.position;
+        GAME.powers.shrapnelRadiusDrawn = radius;
+        GAME.powers.shrapnelFlash = shrapnelFlashTime;
+    }
+}
