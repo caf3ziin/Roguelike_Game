@@ -76,6 +76,16 @@ inline constexpr Rectangle instructionsButton = {
         menuButtonTop + menuButtonStep * 2, menuButtonW, menuButtonH
     };
 
+inline constexpr Rectangle menuSettingsButton = {
+        uiScreenCenter.x - menuButtonW / 2.0f,
+        menuButtonTop + menuButtonStep * 3, menuButtonW, menuButtonH
+    };
+
+inline constexpr Rectangle quitButton = {
+        uiScreenCenter.x - menuButtonW / 2.0f,
+        menuButtonTop + menuButtonStep * 4, menuButtonW, menuButtonH
+    };
+
 inline constexpr Rectangle statusTreeBackButton = { 20.0f, 20.0f, 140.0f, 45.0f };
 
     // ---- TELA DE INSTRUCOES ----
@@ -135,6 +145,21 @@ inline constexpr float difficultyCardY = 230.0f;
 
 inline constexpr float difficultyFirstCardX =
         uiScreenCenter.x - (difficultyCardW * 3 + difficultyCardGap * 2) / 2.0f;
+
+// O retangulo da carta de dificuldade de indice i. As tres saem do mesmo
+// ponto de partida, entao mexer no difficultyFirstCardX desloca a fileira
+// inteira junta.
+//
+// E funcao e nao array de propriedade: um array dimensionado por
+// DIFFICULTY_COUNT fica zerado em silencio no dia em que uma quarta
+// dificuldade entrar no enum sem entrar na tabela. A funcao nao tem como
+// ficar desencontrada do enum.
+inline Rectangle difficultyCard(int index) {
+    return {
+        difficultyFirstCardX + (difficultyCardW + difficultyCardGap) * index,
+        difficultyCardY, difficultyCardW, difficultyCardH
+    };
+}
 
 inline constexpr Rectangle difficultyBackButton = { 490.0f, 500.0f, 300.0f, 48.0f };
 
