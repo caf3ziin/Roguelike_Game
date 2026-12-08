@@ -42,7 +42,7 @@ Enemy createEnemy(EnemyType type) {
 
         case WOLF:
             enemy.body.speed = 3.5f;   // bem mais rapido que o zumbi
-            enemy.healthPoints = 35;   // em compensacao, morre facil
+            enemy.healthPoints = 25;   // em compensacao, morre facil
             enemy.powerPoints = 8;
             break;
 
@@ -51,14 +51,14 @@ Enemy createEnemy(EnemyType type) {
             // lobo (3,5), e ainda fica abaixo do player (3,8), entao da para
             // fugir correndo - so que por pouco, e so de um de cada vez.
             enemy.body.speed = 2.9f;
-            enemy.healthPoints = 20;   // 2 tiros no dano base (10)
+            enemy.healthPoints = 10;   // 1 tiro no dano base (10)
             enemy.powerPoints = 4;     // o perigo dele e a quantidade
             break;
 
         case ZOMBIE:
         default:
             enemy.body.speed = 2.0f;
-            enemy.healthPoints = 35;   // 4 tiros no dano base (10)
+            enemy.healthPoints = 20;   // 2 tiros no dano base (10)
             enemy.powerPoints = 5;
             break;
     }
