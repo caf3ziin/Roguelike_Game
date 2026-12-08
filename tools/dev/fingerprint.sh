@@ -41,7 +41,8 @@ fi
 # Os .cpp do jogo que existirem viram dependencia; os novos entram sozinhos.
 deps=""
 for d in runProgression powers pathfinding skillTreeDescriptions worldGeneration \
-         gameState worldCollision sprites enemies combat economy saveFile userInterface; do
+         gameState worldCollision sprites enemies combat powersRuntime economy saveFile \
+         uiState instructionsContent userInterface; do
   [ -f "$SRC/$d.cpp" ] && deps="$deps $SRC/$d.cpp"
 done
 

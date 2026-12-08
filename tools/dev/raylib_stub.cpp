@@ -76,6 +76,37 @@ int MeasureText(const char* text, int fontSize) {
     return (int)(strlen(text) * (size_t)fontSize / 2);
 }
 
+// Fade e CONSULTA, nao desenho: ela devolve uma cor, e o valor devolvido pode
+// acabar comparado. Entao e a conta de verdade do raylib, nao um valor fixo.
+Color Fade(Color color, float alpha) {
+    if (alpha < 0.0f) alpha = 0.0f;
+    if (alpha > 1.0f) alpha = 1.0f;
+
+    return (Color){ color.r, color.g, color.b, (unsigned char)(255.0f * alpha) };
+}
+
+// O cursor fica parado na origem. Teste nenhum move o mouse, e um valor fixo e
+// o que mantem a impressao digital igual em toda execucao.
+Vector2 GetMousePosition(void) {
+    return (Vector2){ 0.0f, 0.0f };
+}
+
+// Estas duas sao texto puro, sem nada de janela: valem a implementacao de
+// verdade. Um stub que devolvesse valor fixo faria o teste medir o stub.
+unsigned int TextLength(const char* text) {
+    if (text == NULL) return 0u;
+    return (unsigned int)strlen(text);
+}
+
+int TextCopy(char* dst, const char* src) {
+    if (dst == NULL || src == NULL) return 0;
+
+    const int tamanho = (int)strlen(src);
+    memcpy(dst, src, (size_t)tamanho + 1);
+
+    return tamanho;
+}
+
 // ---------------- ARQUIVO ----------------
 // Devolve vazio: cada teste que precisa de conteudo de save monta o texto dele
 // e chama readKeyedInt direto.

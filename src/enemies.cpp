@@ -6,6 +6,7 @@
 #include "sprites.h"
 #include "combat.h"
 #include "tuning.h"
+#include "powersRuntime.h"
 
 using namespace std;
 
@@ -774,4 +775,202 @@ void updateEnemy(std::vector<Enemy>& enemies, int enemyIndex) {
     }
 
     enemyMovement(enemies, enemyIndex);
+}
+
+void updateEnemyLifecycle(XpOrbMode xpOrbMode) {
+    int normalEnemiesKilledThisFrame = 0;
+
+    // Inimigo sem vida entra em DYING (perde a hitbox e para de agir);
+    // so sai do vetor depois da animacao + o tempo caido no chao.
+    for (int i = (int)GAME.enemies.size() - 1; i >= 0; i--) {
+        Enemy& enemy = GAME.enemies[i];
+
+        enemy.hitFlashTimer =
+            fmaxf(0.0f, enemy.hitFlashTimer - getWorldDeltaTime());
+
+        enemy.hitAnimTimer =
+            fmaxf(0.0f, enemy.hitAnimTimer - getWorldDeltaTime());
+
+        if (enemy.healthPoints <= 0 && enemy.enemyState != EnemyState::DYING) {
+            enemy.enemyState = EnemyState::DYING;
+            enemy.deathFrame = 0;
+            enemy.deathFrameTimer = 0.0f;
+            enemy.deathHoldTimer = 0.0f;
+            enemy.body.collider.size = { 0.0f, 0.0f };   // sem hitbox a partir daqui
+
+            // Todo inimigo normal conta; so o chefe fica de fora.
+            const bool killedBoss =
+                enemy.type == MINOTAUR_1 ||
+                enemy.type == MINOTAUR_2 ||
+                enemy.type == MINOTAUR_3;
+
+            if (killedBoss) {
+                GAME.bossesKilled++;
+
+                // O terceiro nao abre esta tela: ele abre a de vitoria,
+                // que ja tem continuar e voltar ao menu.
+                if (GAME.bossesKilled < 3)
+                    GAME.bossScreenPending = true;
+            } else {
+                normalEnemiesKilledThisFrame++;
+            }
+
+            // ---- ESTILHACO ----
+            // Dispara no instante da morte, que e o unico em que ele
+            // existe - por isso e chamado daqui e nao do updatePowers,
+            // que so adianta relogio. A funcao mora no powersRuntime.cpp,
+            // junto do resto dos poderes, e decide sozinha se o poder
+            // esta comprado e se as travas deixam.
+            fireShrapnel(enemy);
+
+            // So o PRIMEIRO minotauro larga o machado. Antes era um
+            // "else" solto, que pegava tudo que nao fosse zumbi - e com
+            // a chegada do lobo isso passou a incluir lobo tambem.
+            if (enemy.type == MINOTAUR_1 && !GAME.axeDropped) {
+                AxeDrop axe;
+                axe.position = Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f });
+                GAME.axeDrops.push_back(axe);
+                GAME.axeDropped = true;
+            }
+
+            // Sorteio do drop de ouro. Os dois niveis entram aqui: um na
+            // chance, outro na quantidade (ambos em 0 ate o ramo existir).
+            uniform_real_distribution<float> ranChance(0.0f, 1.0f);
+            float dropChance = goldBaseDropChance +
+                player.goldDropLevel * goldDropChancePerLevel;
+
+            if (ranChance(gen) < dropChance) {
+                // A dificuldade mexe na QUANTIDADE por drop, nao na
+                // chance: no facil larga 1 a 2, no dificil 2 a 4. O
+                // piso de 1 evita que o facil chegue a largar zero
+                // moeda, que seria um drop que nao vale nada.
+                const int goldBonus =
+                    DIFFICULTIES[GAME.difficulty].goldValueBonus;
+
+                int goldMin = goldBaseMinValue +
+                    player.goldAmountLevel * goldValuePerLevel + goldBonus;
+                int goldMax = goldBaseMaxValue +
+                    player.goldAmountLevel * goldValuePerLevel + goldBonus;
+
+                if (goldMin < 1) goldMin = 1;
+                if (goldMax < goldMin) goldMax = goldMin;
+
+                uniform_int_distribution<int> ranValue(goldMin, goldMax);
+
+                GoldDrop drop;
+                // cai nos pes do inimigo, nao no centro do sprite
+                drop.position = Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f });
+                drop.value = ranValue(gen);
+                GAME.goldDrops.push_back(drop);
+            }
+
+            // ---------------- DROP DE EXPERIENCIA ----------------
+            // Ao contrario do ouro, xp cai de TODO inimigo: e o recurso
+            // que move a progressao da run, entao nao pode depender de
+            // sorte para aparecer. Quantidade, divisao em orbes e tetos
+            // ficam em runProgression.cpp.
+            spawnXpOrbs(GAME.run, enemy.type,
+                Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f }),
+                xpOrbMode, gen);
+
+            // Roubo de vida: cura por inimigo morto, nao por acerto,
+            // senao o perfurante multiplicaria a cura num tiro so.
+            if (player.lifeSteal > 0 && player.healthPoints > 0) {
+                player.healthPoints += player.lifeSteal;
+
+                if (player.healthPoints > player.maxHealthPoints)
+                    player.healthPoints = player.maxHealthPoints;
+            }
+        }
+
+        if (enemy.enemyState == EnemyState::DYING &&
+            enemy.deathHoldTimer >= getEnemyDeathHoldTime(enemy.type)) {
+            GAME.enemies.erase(GAME.enemies.begin() + i);
+            continue;
+        }
+
+        // ---- DESPAWN POR DISTANCIA ----
+        // Quem ficou muito para tras sai do vetor. Nao conta como
+        // morte, nao larga ouro nem xp: ele simplesmente deixou de
+        // existir, e some longe o bastante para ninguem ver.
+        //
+        // Chefe fica de fora: ele aparece em marco fixo e some do
+        // gatilho se o player o deixasse para tras correndo.
+        const bool despawnableBoss =
+            enemy.type == MINOTAUR_1 ||
+            enemy.type == MINOTAUR_2 ||
+            enemy.type == MINOTAUR_3;
+
+        if (!despawnableBoss &&
+            Vector2Distance(enemy.body.position, player.body.position) >
+                enemyDespawnRadius) {
+            GAME.enemies.erase(GAME.enemies.begin() + i);
+        }
+    }
+
+    // Ha chefe vivo no mapa? Refeito a cada frame, depois da limpeza
+    // (que ja tirou do vetor quem terminou de morrer).
+    GAME.bossAlive = false;
+
+    for (const Enemy& enemy : GAME.enemies) {
+        const bool boss =
+            enemy.type == MINOTAUR_1 ||
+            enemy.type == MINOTAUR_2 ||
+            enemy.type == MINOTAUR_3;
+
+        if (boss && enemy.enemyState != EnemyState::DYING) {
+            GAME.bossAlive = true;
+            break;
+        }
+    }
+
+    // Alvo de populacao deste frame, usado pela reposicao abaixo. Vale
+    // para o trecho com chefe vivo tambem: ali as mortes nao contam,
+    // mas o relogio da run continua, entao o alvo segue subindo.
+    const int killTargetPopulation = enemyTargetPopulation(
+        DIFFICULTIES[GAME.difficulty],
+        GAME.normalEnemiesKilled, GAME.run.elapsed);
+
+    for (int i = 0; i < normalEnemiesKilledThisFrame; i++) {
+        // ---- REPOSICAO PARCIAL ----
+        // So uma FRACAO das mortes volta na hora, e nunca acima do
+        // alvo. Em 1 por morte (como era) a horda nunca encolhia: cada
+        // morte repunha a si mesma, as levas so somavam, e limpar a
+        // volta com um poder nao dava alivio porque tudo voltava no
+        // mesmo frame. O resto da fracao fica guardado ate fechar um
+        // inimigo inteiro.
+        GAME.respawnCarry += enemyRespawnPerKill;
+
+        const int respawn = (int)GAME.respawnCarry;
+
+        if (respawn > 0) {
+            GAME.respawnCarry -= (float)respawn;
+            spawnNormalEnemies(GAME.enemies, respawn, killTargetPopulation);
+        }
+
+        // ---- CONTADOR CONGELADO COM CHEFE VIVO ----
+        // Com chefe na tela, matar inimigo normal nao soma. Sem isto o
+        // player podia fugir do minotauro, matar cem zumbis e estourar
+        // o gatilho do proximo chefe - juntando dois (ou tres) de uma
+        // vez na tela.
+        //
+        // A reposicao acima continua valendo: so a CONTAGEM para,
+        // senao fugir do chefe esvaziaria o mapa.
+        if (GAME.bossAlive)
+            continue;
+
+        GAME.normalEnemiesKilled++;
+        GAME.killsSinceBank++;   // alimenta a rampa do ouro
+
+        if (GAME.bossesSpawned < 3 &&
+            GAME.normalEnemiesKilled == (GAME.bossesSpawned + 1) * 100) {
+            EnemyType bossType = (EnemyType)(MINOTAUR_1 + GAME.bossesSpawned);
+            spawnEnemy(GAME.enemies, bossType);
+            GAME.bossesSpawned++;
+
+            // Ja marca aqui: o chefe nasceu neste instante e as mortes
+            // do mesmo frame nao podem continuar contando.
+            GAME.bossAlive = true;
+        }
+    }
 }

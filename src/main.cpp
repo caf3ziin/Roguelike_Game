@@ -44,6 +44,9 @@ using namespace std;
 #include "tuning.h"
 #include "instructionsContent.h"
 #include "audio.h"
+#include "drops.h"
+#include "userInterface.h"
+#include "uiState.h"
 #include "effects.h"
 #include "projectiles.h"
 #include "playerUpdate.h"
@@ -154,23 +157,10 @@ int main() {
 
 
 
-    const Rectangle menuSettingsButton = {
-        GAME.screen.Center.x - menuButtonW / 2.0f,
-        menuButtonTop + menuButtonStep * 3, menuButtonW, menuButtonH
-    };
-    const Rectangle quitButton = {
-        GAME.screen.Center.x - menuButtonW / 2.0f,
-        menuButtonTop + menuButtonStep * 4, menuButtonW, menuButtonH
-    };
 
 
     bool quitRequested = false;   // botao SAIR: encerra o loop no fim do frame
 
-    int instructionPage = 0;   // pagina aberta no momento
-
-    // De onde a tela de configuracoes foi aberta: e para ca que o VOLTAR e o ESC
-    // devolvem o jogador. Evita precisar de um estado separado so para o menu.
-    GameState settingsReturnState = PAUSED;
     const Vector2 statusTreeCenter = { 700.0f, 430.0f };
     // ---------------- A ARVORE, COMO DADO ----------------
     // Antes eram cinco vetores de posicao soltos, com o desenho, o clique e o
@@ -311,8 +301,6 @@ int main() {
     applySkillLevels();
 
     // Zera o progresso permanente e apaga o save do disco.
-    float saveResetMessageTimer = 0.0f;   // tempo restante do aviso na tela
-
     auto resetSaveState = [&]() {
         GAME.gold = 0;
         player.attackLevel = 0;
@@ -331,7 +319,7 @@ int main() {
         if (FileExists(saveFilePath))
             remove(saveFilePath);
 
-        saveResetMessageTimer = 2.5f;
+        UI.saveResetMessageTimer = 2.5f;
     };
 
     // ---------------- TELA DE MELHORIA DE NIVEL ----------------
@@ -658,21 +646,6 @@ int main() {
     };
 
 
-    Rectangle difficultyCards[DIFFICULTY_COUNT];
-
-    for (int i = 0; i < DIFFICULTY_COUNT; i++)
-        difficultyCards[i] = {
-            difficultyFirstCardX + (difficultyCardW + difficultyCardGap) * i,
-            difficultyCardY, difficultyCardW, difficultyCardH
-        };
-
-
-    // Cor de cada modo: verde calmo, azul neutro, vermelho de aviso.
-    const Color difficultyColors[DIFFICULTY_COUNT] = {
-        (Color){  60, 140,  70, 255 },
-        (Color){  45,  90, 160, 255 },
-        (Color){ 150,  55,  55, 255 }
-    };
 
 
 
@@ -1164,13 +1137,13 @@ int main() {
 
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
                 CheckCollisionPointRec(GetMousePosition(), instructionsButton)) {
-                instructionPage = 0;   // sempre abre na primeira pagina
+                UI.instructionPage = 0;   // sempre abre na primeira pagina
                 GAME.gameState = INSTRUCTIONS;
             }
 
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
                 CheckCollisionPointRec(GetMousePosition(), menuSettingsButton)) {
-                settingsReturnState = MENU;
+                UI.settingsReturnState = MENU;
                 GAME.gameState = SETTINGS;
             }
 
@@ -1206,7 +1179,7 @@ int main() {
                 GAME.gameState = MENU;
             } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 for (int i = 0; i < DIFFICULTY_COUNT; i++) {
-                    if (!CheckCollisionPointRec(difficultyCursor, difficultyCards[i]))
+                    if (!CheckCollisionPointRec(difficultyCursor, difficultyCard(i)))
                         continue;
 
                     GAME.difficulty = (Difficulty)i;
@@ -1220,8 +1193,8 @@ int main() {
             }
         }
 
-        if (saveResetMessageTimer > 0.0f)
-            saveResetMessageTimer -= GetFrameTime();   // aviso roda em tempo real
+        if (UI.saveResetMessageTimer > 0.0f)
+            UI.saveResetMessageTimer -= GetFrameTime();   // aviso roda em tempo real
 
         if (frameState == INSTRUCTIONS) {
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
@@ -1245,8 +1218,8 @@ int main() {
             if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) pageStep = 1;
 
             if (pageStep != 0) {
-                instructionPage =
-                    (instructionPage + pageStep + instructionPageCount) % instructionPageCount;
+                UI.instructionPage =
+                    (UI.instructionPage + pageStep + instructionPageCount) % instructionPageCount;
             }
         }
 
@@ -1422,7 +1395,7 @@ int main() {
                 GAME.gameState = MENU;
                 cashOutRun();   // idem: sair para o menu encerra a run
             } else if (CheckCollisionPointRec(mousePosition, settingsButton)) {
-                settingsReturnState = PAUSED;
+                UI.settingsReturnState = PAUSED;
                 GAME.gameState = SETTINGS;
             }
         }
@@ -1431,7 +1404,7 @@ int main() {
             IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
             CheckCollisionPointRec(GetMousePosition(), settingsBackButton)) {
             saveSettings(musicVolume, fullscreenEnabled, xpOrbMode);
-            GAME.gameState = settingsReturnState;
+            GAME.gameState = UI.settingsReturnState;
         }
 
         // ---- CAIXA DE TELA CHEIA ----
@@ -1480,9 +1453,9 @@ int main() {
             audioSetMusicVolume(musicVolume);
         }
 
-        // Um frame de audio. O settingsReturnState vai junto porque, nas
+        // Um frame de audio. O UI.settingsReturnState vai junto porque, nas
         // configuracoes, quem manda e a tela de tras.
-        audioUpdate(settingsReturnState);
+        audioUpdate(UI.settingsReturnState);
 
         // Relogio da run: anda so jogando, entao pausar ou abrir a tela de
         // melhoria nao faz a dificuldade subir de graca.
@@ -1551,7 +1524,7 @@ int main() {
                 GAME.gameState = PLAYING;
             else if (GAME.gameState == SETTINGS) {
                 saveSettings(musicVolume, fullscreenEnabled, xpOrbMode);
-                GAME.gameState = settingsReturnState;
+                GAME.gameState = UI.settingsReturnState;
             }
             // LEVEL_UP nao aparece nesta cadeia de proposito: com a tela de
             // melhoria aberta o ESC nao faz nada, e o player e obrigado a
@@ -1861,201 +1834,11 @@ int main() {
             // puramente visual que so conta o tempo e some. No effects.cpp.
             updateEffects();
 
-            int normalEnemiesKilledThisFrame = 0;
-
-            // Inimigo sem vida entra em DYING (perde a hitbox e para de agir);
-            // so sai do vetor depois da animacao + o tempo caido no chao.
-            for (int i = (int)GAME.enemies.size() - 1; i >= 0; i--) {
-                Enemy& enemy = GAME.enemies[i];
-
-                enemy.hitFlashTimer =
-                    fmaxf(0.0f, enemy.hitFlashTimer - getWorldDeltaTime());
-
-                enemy.hitAnimTimer =
-                    fmaxf(0.0f, enemy.hitAnimTimer - getWorldDeltaTime());
-
-                if (enemy.healthPoints <= 0 && enemy.enemyState != EnemyState::DYING) {
-                    enemy.enemyState = EnemyState::DYING;
-                    enemy.deathFrame = 0;
-                    enemy.deathFrameTimer = 0.0f;
-                    enemy.deathHoldTimer = 0.0f;
-                    enemy.body.collider.size = { 0.0f, 0.0f };   // sem hitbox a partir daqui
-
-                    // Todo inimigo normal conta; so o chefe fica de fora.
-                    const bool killedBoss =
-                        enemy.type == MINOTAUR_1 ||
-                        enemy.type == MINOTAUR_2 ||
-                        enemy.type == MINOTAUR_3;
-
-                    if (killedBoss) {
-                        GAME.bossesKilled++;
-
-                        // O terceiro nao abre esta tela: ele abre a de vitoria,
-                        // que ja tem continuar e voltar ao menu.
-                        if (GAME.bossesKilled < 3)
-                            GAME.bossScreenPending = true;
-                    } else {
-                        normalEnemiesKilledThisFrame++;
-                    }
-
-                    // ---- ESTILHACO ----
-                    // Dispara no instante da morte, que e o unico em que ele
-                    // existe - por isso e chamado daqui e nao do updatePowers,
-                    // que so adianta relogio. A funcao mora no powersRuntime.cpp,
-                    // junto do resto dos poderes, e decide sozinha se o poder
-                    // esta comprado e se as travas deixam.
-                    fireShrapnel(enemy);
-
-                    // So o PRIMEIRO minotauro larga o machado. Antes era um
-                    // "else" solto, que pegava tudo que nao fosse zumbi - e com
-                    // a chegada do lobo isso passou a incluir lobo tambem.
-                    if (enemy.type == MINOTAUR_1 && !GAME.axeDropped) {
-                        AxeDrop axe;
-                        axe.position = Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f });
-                        GAME.axeDrops.push_back(axe);
-                        GAME.axeDropped = true;
-                    }
-
-                    // Sorteio do drop de ouro. Os dois niveis entram aqui: um na
-                    // chance, outro na quantidade (ambos em 0 ate o ramo existir).
-                    uniform_real_distribution<float> ranChance(0.0f, 1.0f);
-                    float dropChance = goldBaseDropChance +
-                        player.goldDropLevel * goldDropChancePerLevel;
-
-                    if (ranChance(gen) < dropChance) {
-                        // A dificuldade mexe na QUANTIDADE por drop, nao na
-                        // chance: no facil larga 1 a 2, no dificil 2 a 4. O
-                        // piso de 1 evita que o facil chegue a largar zero
-                        // moeda, que seria um drop que nao vale nada.
-                        const int goldBonus =
-                            DIFFICULTIES[GAME.difficulty].goldValueBonus;
-
-                        int goldMin = goldBaseMinValue +
-                            player.goldAmountLevel * goldValuePerLevel + goldBonus;
-                        int goldMax = goldBaseMaxValue +
-                            player.goldAmountLevel * goldValuePerLevel + goldBonus;
-
-                        if (goldMin < 1) goldMin = 1;
-                        if (goldMax < goldMin) goldMax = goldMin;
-
-                        uniform_int_distribution<int> ranValue(goldMin, goldMax);
-
-                        GoldDrop drop;
-                        // cai nos pes do inimigo, nao no centro do sprite
-                        drop.position = Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f });
-                        drop.value = ranValue(gen);
-                        GAME.goldDrops.push_back(drop);
-                    }
-
-                    // ---------------- DROP DE EXPERIENCIA ----------------
-                    // Ao contrario do ouro, xp cai de TODO inimigo: e o recurso
-                    // que move a progressao da run, entao nao pode depender de
-                    // sorte para aparecer. Quantidade, divisao em orbes e tetos
-                    // ficam em runProgression.cpp.
-                    spawnXpOrbs(GAME.run, enemy.type,
-                        Vector2Add(enemy.body.position, (Vector2){ 0.0f, 25.0f }),
-                        xpOrbMode, gen);
-
-                    // Roubo de vida: cura por inimigo morto, nao por acerto,
-                    // senao o perfurante multiplicaria a cura num tiro so.
-                    if (player.lifeSteal > 0 && player.healthPoints > 0) {
-                        player.healthPoints += player.lifeSteal;
-
-                        if (player.healthPoints > player.maxHealthPoints)
-                            player.healthPoints = player.maxHealthPoints;
-                    }
-                }
-
-                if (enemy.enemyState == EnemyState::DYING &&
-                    enemy.deathHoldTimer >= getEnemyDeathHoldTime(enemy.type)) {
-                    GAME.enemies.erase(GAME.enemies.begin() + i);
-                    continue;
-                }
-
-                // ---- DESPAWN POR DISTANCIA ----
-                // Quem ficou muito para tras sai do vetor. Nao conta como
-                // morte, nao larga ouro nem xp: ele simplesmente deixou de
-                // existir, e some longe o bastante para ninguem ver.
-                //
-                // Chefe fica de fora: ele aparece em marco fixo e some do
-                // gatilho se o player o deixasse para tras correndo.
-                const bool despawnableBoss =
-                    enemy.type == MINOTAUR_1 ||
-                    enemy.type == MINOTAUR_2 ||
-                    enemy.type == MINOTAUR_3;
-
-                if (!despawnableBoss &&
-                    Vector2Distance(enemy.body.position, player.body.position) >
-                        enemyDespawnRadius) {
-                    GAME.enemies.erase(GAME.enemies.begin() + i);
-                }
-            }
-
-            // Ha chefe vivo no mapa? Refeito a cada frame, depois da limpeza
-            // (que ja tirou do vetor quem terminou de morrer).
-            GAME.bossAlive = false;
-
-            for (const Enemy& enemy : GAME.enemies) {
-                const bool boss =
-                    enemy.type == MINOTAUR_1 ||
-                    enemy.type == MINOTAUR_2 ||
-                    enemy.type == MINOTAUR_3;
-
-                if (boss && enemy.enemyState != EnemyState::DYING) {
-                    GAME.bossAlive = true;
-                    break;
-                }
-            }
-
-            // Alvo de populacao deste frame, usado pela reposicao abaixo. Vale
-            // para o trecho com chefe vivo tambem: ali as mortes nao contam,
-            // mas o relogio da run continua, entao o alvo segue subindo.
-            const int killTargetPopulation = enemyTargetPopulation(
-                DIFFICULTIES[GAME.difficulty],
-                GAME.normalEnemiesKilled, GAME.run.elapsed);
-
-            for (int i = 0; i < normalEnemiesKilledThisFrame; i++) {
-                // ---- REPOSICAO PARCIAL ----
-                // So uma FRACAO das mortes volta na hora, e nunca acima do
-                // alvo. Em 1 por morte (como era) a horda nunca encolhia: cada
-                // morte repunha a si mesma, as levas so somavam, e limpar a
-                // volta com um poder nao dava alivio porque tudo voltava no
-                // mesmo frame. O resto da fracao fica guardado ate fechar um
-                // inimigo inteiro.
-                GAME.respawnCarry += enemyRespawnPerKill;
-
-                const int respawn = (int)GAME.respawnCarry;
-
-                if (respawn > 0) {
-                    GAME.respawnCarry -= (float)respawn;
-                    spawnNormalEnemies(GAME.enemies, respawn, killTargetPopulation);
-                }
-
-                // ---- CONTADOR CONGELADO COM CHEFE VIVO ----
-                // Com chefe na tela, matar inimigo normal nao soma. Sem isto o
-                // player podia fugir do minotauro, matar cem zumbis e estourar
-                // o gatilho do proximo chefe - juntando dois (ou tres) de uma
-                // vez na tela.
-                //
-                // A reposicao acima continua valendo: so a CONTAGEM para,
-                // senao fugir do chefe esvaziaria o mapa.
-                if (GAME.bossAlive)
-                    continue;
-
-                GAME.normalEnemiesKilled++;
-                GAME.killsSinceBank++;   // alimenta a rampa do ouro
-
-                if (GAME.bossesSpawned < 3 &&
-                    GAME.normalEnemiesKilled == (GAME.bossesSpawned + 1) * 100) {
-                    EnemyType bossType = (EnemyType)(MINOTAUR_1 + GAME.bossesSpawned);
-                    spawnEnemy(GAME.enemies, bossType);
-                    GAME.bossesSpawned++;
-
-                    // Ja marca aqui: o chefe nasceu neste instante e as mortes
-                    // do mesmo frame nao podem continuar contando.
-                    GAME.bossAlive = true;
-                }
-            }
+            // O fim de vida do inimigo: quem zerou entra em DYING, quem
+            // terminou a animacao sai do vetor deixando ouro e xp, quem ficou
+            // longe demais despawna, e a reposicao parcial traz a leva nova.
+            // Mora no enemies.cpp.
+            updateEnemyLifecycle(xpOrbMode);
 
             // ---------------- VITORIA ----------------
             // Os tres minotauros mortos fecham a run. So dispara uma vez por
@@ -2087,116 +1870,9 @@ int main() {
             if (GAME.gameState == PLAYING) {
                 Vector2 playerCenter = Vector2Add(player.body.position, player.body.collider.offset);
 
-                for (int i = (int)GAME.goldDrops.size() - 1; i >= 0; i--) {
-                    GoldDrop& drop = GAME.goldDrops[i];
+                updateGoldDrops(playerCenter);
 
-                    drop.bobTimer += getWorldDeltaTime();
-
-                    float distance = Vector2Distance(drop.position, playerCenter);
-                    bool collected = distance <= goldPickupRadius;
-
-                    if (!collected && distance <= goldMagnetRadius * player.magnetScale) {
-                        if (drop.pullSpeed < goldPullSpeedStart)
-                            drop.pullSpeed = goldPullSpeedStart;
-
-                        drop.pullSpeed += goldPullAcceleration * getWorldDeltaTime();
-
-                        float step = drop.pullSpeed * getWorldDeltaTime();
-
-                        if (step >= distance) {
-                            // o passo passaria do player: coleta em vez de atravessar
-                            // (protege contra o ouro furar o raio de coleta com FPS baixo)
-                            collected = true;
-                        } else {
-                            Vector2 toPlayer = Vector2Normalize(
-                                Vector2Subtract(playerCenter, drop.position));
-                            drop.position = Vector2Add(drop.position, Vector2Scale(toPlayer, step));
-                        }
-                    } else if (!collected) {
-                        drop.pullSpeed = 0.0f;   // saiu do alcance: para e volta a esperar
-                    }
-
-                    if (collected) {
-                        // Entra so no ouro EM RISCO. O GAME.gold (que a arvore
-                        // gasta) so e creditado quando a run fecha, pelo
-                        // cashOutRun - senao a rampa nao teria o que cortar.
-                        GAME.runGold += drop.value;
-                        GAME.goldDrops.erase(GAME.goldDrops.begin() + i);
-                    }
-                }
-
-                // ---------------- ORBES DE VIDA NO CHAO ----------------
-                // Mesma mecanica do ouro. A diferenca e o relogio: cada um tem
-                // um tempo de vida, senao um orbe largado no meio do mato
-                // travaria uma das duas vagas pelo resto da run.
-                for (int i = (int)GAME.run.healthOrbs.size() - 1; i >= 0; i--) {
-                    HealthOrb& orb = GAME.run.healthOrbs[i];
-
-                    orb.bobTimer += getWorldDeltaTime();
-                    orb.timeLeft -= getWorldDeltaTime();
-
-                    orb.frameTimer += getWorldDeltaTime();
-                    if (orb.frameTimer >= healthOrbFrameDuration) {
-                        orb.frameTimer = 0.0f;
-                        orb.frame = (orb.frame + 1) % effectsSprites.healOrbFrames;
-                    }
-
-                    float distance = Vector2Distance(orb.position, playerCenter);
-                    bool collected = distance <= healthOrbPickupRadius;
-
-                    if (!collected &&
-                        distance <= healthOrbMagnetRadius * player.magnetScale) {
-                        if (orb.pullSpeed < healthOrbPullSpeedStart)
-                            orb.pullSpeed = healthOrbPullSpeedStart;
-
-                        orb.pullSpeed += healthOrbPullAcceleration * getWorldDeltaTime();
-
-                        float step = orb.pullSpeed * getWorldDeltaTime();
-
-                        if (step >= distance) {
-                            collected = true;
-                        } else {
-                            Vector2 toPlayer = Vector2Normalize(
-                                Vector2Subtract(playerCenter, orb.position));
-                            orb.position =
-                                Vector2Add(orb.position, Vector2Scale(toPlayer, step));
-                        }
-                    } else if (!collected) {
-                        orb.pullSpeed = 0.0f;
-                    }
-
-                    if (collected) {
-                        // Cura uma FATIA da vida maxima: com VITALIDADE a vida
-                        // cresce, e um numero fixo iria perdendo importancia.
-                        // Minimo 1 para nunca virar um orbe que nao cura nada.
-                        int healed =
-                            (int)(player.maxHealthPoints * healthOrbHealFraction);
-                        if (healed < 1)
-                            healed = 1;
-
-                        healPlayer(healed);
-                        GAME.run.healthOrbs.erase(GAME.run.healthOrbs.begin() + i);
-                        continue;
-                    }
-
-                    if (orb.timeLeft <= 0.0f)
-                        GAME.run.healthOrbs.erase(GAME.run.healthOrbs.begin() + i);
-                }
-
-                // Relogio do proximo orbe. So conta quando ha vaga: com os dois
-                // no chao o relogio congela, e o proximo so comeca a ser contado
-                // depois que um deles sair.
-                if ((int)GAME.run.healthOrbs.size() < healthOrbMaxActive) {
-                    GAME.run.healthOrbTimer -= getWorldDeltaTime();
-
-                    if (GAME.run.healthOrbTimer <= 0.0f) {
-                        spawnHealthOrb(GAME.run);
-
-                        uniform_real_distribution<float> ranDelay(
-                            healthOrbSpawnMin, healthOrbSpawnMax);
-                        GAME.run.healthOrbTimer = ranDelay(gen);
-                    }
-                }
+                updateHealthOrbs(playerCenter);
 
                 // ---------------- PODERES ----------------
                 // Os seis poderes, um frame por vez: relogios, alvos e dano.
@@ -2208,61 +1884,7 @@ int main() {
                 updatePowers(playerCenter,
                              GetScreenToWorld2D(GetMousePosition(), camera));
 
-                // ---------------- XP NO CHAO ----------------
-                // Mesma mecanica do ouro, com ima um pouco maior e puxada mais
-                // forte, porque orbe de xp aparece muito mais.
-                for (int i = (int)GAME.run.orbs.size() - 1; i >= 0; i--) {
-                    XpOrb& orb = GAME.run.orbs[i];
-
-                    orb.bobTimer += getWorldDeltaTime();
-
-                    float distance = Vector2Distance(orb.position, playerCenter);
-                    bool collected = distance <= xpPickupRadius;
-
-                    if (!collected && distance <= xpMagnetRadius * player.magnetScale) {
-                        if (orb.pullSpeed < xpPullSpeedStart)
-                            orb.pullSpeed = xpPullSpeedStart;
-
-                        orb.pullSpeed += xpPullAcceleration * getWorldDeltaTime();
-
-                        float step = orb.pullSpeed * getWorldDeltaTime();
-
-                        if (step >= distance) {
-                            // o passo passaria do player: coleta em vez de atravessar
-                            collected = true;
-                        } else {
-                            Vector2 toPlayer = Vector2Normalize(
-                                Vector2Subtract(playerCenter, orb.position));
-                            orb.position = Vector2Add(orb.position, Vector2Scale(toPlayer, step));
-                        }
-                    } else if (!collected) {
-                        orb.pullSpeed = 0.0f;   // saiu do alcance: para e volta a esperar
-                    }
-
-                    if (collected) {
-                        // O ramo EXPERIENCIA da arvore multiplica o xp antes
-                        // de entrar. Piso de 1 para que nenhum orbe chegue a
-                        // valer zero por causa do arredondamento.
-                        int xpGained = (int)(orb.value *
-                            (1.0f + player.experienceLevel * xpPercentPerLevel / 100.0f));
-
-                        if (xpGained < 1)
-                            xpGained = 1;
-
-                        grantXp(GAME.run, xpGained);   // sobe de nivel sozinho se encheu
-                        GAME.run.orbs.erase(GAME.run.orbs.begin() + i);
-                    }
-                }
-
-                for (int i = (int)GAME.axeDrops.size() - 1; i >= 0; i--) {
-                    AxeDrop& drop = GAME.axeDrops[i];
-                    drop.bobTimer += getWorldDeltaTime();
-
-                    if (Vector2Distance(drop.position, playerCenter) <= axePickupRadius) {
-                        GAME.axeDrops.erase(GAME.axeDrops.begin() + i);
-                        GAME.axeOwned = true;
-                    }
-                }
+                updateXpAndAxeDrops(playerCenter, xpPercentPerLevel);
             }
 
         }
@@ -2280,326 +1902,14 @@ int main() {
             // O menu tambem e desenhado por tras das configuracoes abertas por ele,
             // senao o fundo cairia no desenho do mundo (com inimigos de alguma run velha).
             bool drawingMenu = GAME.gameState == MENU ||
-                (GAME.gameState == SETTINGS && settingsReturnState == MENU);
+                (GAME.gameState == SETTINGS && UI.settingsReturnState == MENU);
 
             if (drawingMenu) {
-                DrawTexturePro(
-                    uiTextures.menuBackground,
-                    (Rectangle){0, 0, (float)uiTextures.menuBackground.width, (float)uiTextures.menuBackground.height},
-                    (Rectangle){0, 0, (float)GAME.screen.Width, (float)GAME.screen.Height},
-                    (Vector2){0, 0},
-                    0.0f,
-                    WHITE
-                );
-                Vector2 mousePosition = GetMousePosition();
-                // com a janela de configuracoes aberta por cima, os botoes do menu
-                // nao respondem mais: nao devem acender com o cursor tambem
-                bool menuButtonsActive = GAME.gameState == MENU;
-                bool startButtonHovered = menuButtonsActive &&
-                    CheckCollisionPointRec(mousePosition, startButton);
-
-                DrawText("DENUO", GAME.screen.Center.x - 100.0f, 150.0f, 60, WHITE);
-                DrawText("A Roguelike Project", GAME.screen.Center.x - 150.0f, 200.0f, 30, WHITE);
-
-                DrawRectangleRec(
-                    startButton,
-                    startButtonHovered ? DARKGREEN : GREEN
-                );
-                DrawRectangleLinesEx(startButton, 3.0f, WHITE);
-
-                DrawText(
-                    "INICIAR",
-                    startButton.x + startButton.width / 2.0f - MeasureText("INICIAR", 30) / 2.0f,
-                    startButton.y + 15.0f,
-                    30,
-                    WHITE
-                );
-                bool statusTreeButtonHovered = menuButtonsActive &&
-                    CheckCollisionPointRec(mousePosition, statusTreeButton);
-                DrawRectangleRec(
-                    statusTreeButton,
-                    statusTreeButtonHovered ? DARKBLUE : BLUE
-                );
-                DrawRectangleLinesEx(statusTreeButton, 3.0f, WHITE);
-                DrawText(
-                    "ARVORE DE STATUS",
-                    statusTreeButton.x + statusTreeButton.width / 2.0f -
-                        MeasureText("ARVORE DE STATUS", 18) / 2.0f,
-                    statusTreeButton.y + 21.0f,
-                    18,
-                    WHITE
-                );
-
-                bool instructionsHovered = menuButtonsActive &&
-                    CheckCollisionPointRec(mousePosition, instructionsButton);
-                DrawRectangleRec(
-                    instructionsButton,
-                    instructionsHovered ? DARKPURPLE : PURPLE
-                );
-                DrawRectangleLinesEx(instructionsButton, 3.0f, WHITE);
-                DrawText(
-                    "INSTRUCOES",
-                    instructionsButton.x + instructionsButton.width / 2.0f -
-                        MeasureText("INSTRUCOES", 20) / 2.0f,
-                    instructionsButton.y + 20.0f,
-                    20,
-                    WHITE
-                );
-
-                bool menuSettingsHovered = menuButtonsActive &&
-                    CheckCollisionPointRec(mousePosition, menuSettingsButton);
-                DrawRectangleRec(
-                    menuSettingsButton,
-                    menuSettingsHovered ? GRAY : DARKGRAY
-                );
-                DrawRectangleLinesEx(menuSettingsButton, 3.0f, WHITE);
-                DrawText(
-                    "CONFIGURACOES",
-                    menuSettingsButton.x + menuSettingsButton.width / 2.0f -
-                        MeasureText("CONFIGURACOES", 20) / 2.0f,
-                    menuSettingsButton.y + 20.0f,
-                    20,
-                    WHITE
-                );
-
-                // Vermelho de proposito: e o unico botao destrutivo da tela,
-                // entao nao deve parecer igual aos outros.
-                bool quitHovered = menuButtonsActive &&
-                    CheckCollisionPointRec(mousePosition, quitButton);
-                DrawRectangleRec(quitButton, quitHovered ? RED : MAROON);
-                DrawRectangleLinesEx(quitButton, 3.0f, WHITE);
-                DrawText(
-                    "SAIR",
-                    quitButton.x + quitButton.width / 2.0f -
-                        MeasureText("SAIR", 20) / 2.0f,
-                    quitButton.y + 20.0f,
-                    20,
-                    WHITE
-                );
-
-                // Aviso do reset e a confirmacao de que ele aconteceu. Sem isso
-                // o CTRL+F10 apaga tudo sem dar nenhum sinal na tela.
-                // Preso ao menuButtonsActive: com as configuracoes abertas por
-                // cima, a tecla nao responde, entao a dica nao deve aparecer.
-                if (menuButtonsActive)
-                    DrawText("CTRL+F10 - Resetar o save",
-                        10, GAME.screen.Height - 28, 18, Fade(WHITE, 0.6f));
-
-                if (menuButtonsActive && saveResetMessageTimer > 0.0f) {
-                    DrawRectangle(
-                        GAME.screen.Center.x - MeasureText("SAVE RESETADO", 24) / 2 - 10,
-                        GAME.screen.Center.y - 5,
-                        MeasureText("SAVE RESETADO", 24) + 20,
-                        30, BLACK
-                    );
-                    
-                    DrawText("SAVE RESETADO",
-                        (int)GAME.screen.Center.x - MeasureText("SAVE RESETADO", 24) / 2,
-                        (int)GAME.screen.Center.y, 24, GOLD);
-                }
+                drawMenuScreen();
             } else if (GAME.gameState == DIFFICULTY) {
-                // ---- TELA DE ESCOLHA DE DIFICULDADE ----
-                DrawTexturePro(
-                    uiTextures.menuBackground,
-                    (Rectangle){0, 0, (float)uiTextures.menuBackground.width, (float)uiTextures.menuBackground.height},
-                    (Rectangle){0, 0, (float)GAME.screen.Width, (float)GAME.screen.Height},
-                    (Vector2){0, 0},
-                    0.0f,
-                    WHITE
-                );
-                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, Fade(BLACK, 0.7f));
-
-                DrawRectangleRec(difficultyPanel, Fade(BLACK, 0.85f));
-                DrawRectangleLinesEx(difficultyPanel, 3.0f, WHITE);
-
-                DrawText("DIFICULDADE",
-                    (int)GAME.screen.Center.x - MeasureText("DIFICULDADE", 36) / 2,
-                    150, 36, WHITE);
-
-                const char* subtitle = "vale para esta run inteira";
-                DrawText(subtitle,
-                    (int)GAME.screen.Center.x - MeasureText(subtitle, 16) / 2,
-                    196, 16, Fade(WHITE, 0.6f));
-
-                const Vector2 difficultyCursor = GetMousePosition();
-
-                for (int i = 0; i < DIFFICULTY_COUNT; i++) {
-                    const DifficultySettings& mode = DIFFICULTIES[i];
-                    const Rectangle card = difficultyCards[i];
-
-                    const bool hovered =
-                        CheckCollisionPointRec(difficultyCursor, card);
-
-                    // A que ja esta escolhida (a da ultima run) fica marcada,
-                    // para o player ver no que jogou da ultima vez.
-                    const bool current = (Difficulty)i == GAME.difficulty;
-
-                    DrawRectangleRec(card,
-                        hovered ? difficultyColors[i]
-                                : Fade(difficultyColors[i], 0.45f));
-
-                    DrawRectangleLinesEx(card, current ? 4.0f : 2.0f,
-                        current ? GOLD : WHITE);
-
-                    DrawText(mode.name,
-                        (int)(card.x + card.width / 2.0f - MeasureText(mode.name, 28) / 2.0f),
-                        (int)card.y + 24, 28, WHITE);
-
-                    DrawText(mode.summary,
-                        (int)(card.x + card.width / 2.0f - MeasureText(mode.summary, 14) / 2.0f),
-                        (int)card.y + 60, 14, Fade(WHITE, 0.75f));
-
-                    DrawLineEx(
-                        (Vector2){ card.x + 24.0f, card.y + 88.0f },
-                        (Vector2){ card.x + card.width - 24.0f, card.y + 88.0f },
-                        1.0f, Fade(WHITE, 0.3f));
-
-                    // O detalhe nao cabe numa linha so na largura da carta:
-                    // quebra por palavra, medindo de verdade em vez de chutar
-                    // um numero de caracteres.
-                    const float textLimit = card.width - 32.0f;
-                    char line[96] = { 0 };
-                    int lineLength = 0;
-                    int lineY = (int)card.y + 104;
-
-                    for (int c = 0; ; c++) {
-                        const char letter = mode.detail[c];
-                        const bool endOfText = (letter == '\0');
-
-                        if (!endOfText && letter != ' ' &&
-                            lineLength < (int)sizeof(line) - 1) {
-                            line[lineLength++] = letter;
-                            line[lineLength] = '\0';
-                            continue;
-                        }
-
-                        // Chegou num espaco (ou no fim): testa se a palavra
-                        // seguinte ainda cabe nesta linha.
-                        //
-                        // A espiada so vale se AINDA HA texto: no fim da
-                        // string, olhar detail[c + 1] ja seria ler depois do
-                        // terminador.
-                        int wordLength = 0;
-
-                        if (!endOfText)
-                            while (mode.detail[c + 1 + wordLength] != '\0' &&
-                                   mode.detail[c + 1 + wordLength] != ' ')
-                                wordLength++;
-
-                        char candidate[96];
-                        TextCopy(candidate, line);
-
-                        if (!endOfText && wordLength > 0) {
-                            const int used = TextLength(candidate);
-
-                            if (used + 1 + wordLength < (int)sizeof(candidate)) {
-                                candidate[used] = ' ';
-                                for (int k = 0; k < wordLength; k++)
-                                    candidate[used + 1 + k] = mode.detail[c + 1 + k];
-                                candidate[used + 1 + wordLength] = '\0';
-                            }
-                        }
-
-                        const bool mustBreak =
-                            endOfText ||
-                            MeasureText(candidate, 14) > (int)textLimit;
-
-                        if (mustBreak) {
-                            DrawText(line, (int)card.x + 16, lineY, 14,
-                                Fade(WHITE, 0.85f));
-                            lineY += 20;
-                            lineLength = 0;
-                            line[0] = '\0';
-
-                            if (endOfText)
-                                break;
-                        } else if (lineLength > 0) {
-                            line[lineLength++] = ' ';
-                            line[lineLength] = '\0';
-                        }
-                    }
-                }
-
-                const bool backHovered =
-                    CheckCollisionPointRec(difficultyCursor, difficultyBackButton);
-
-                DrawRectangleRec(difficultyBackButton, backHovered ? BLUE : DARKBLUE);
-                DrawRectangleLinesEx(difficultyBackButton, 2.0f, WHITE);
-                DrawText("VOLTAR",
-                    (int)(difficultyBackButton.x + difficultyBackButton.width / 2.0f -
-                        MeasureText("VOLTAR", 20) / 2.0f),
-                    (int)difficultyBackButton.y + 14, 20, WHITE);
+                drawDifficultyScreen();
             } else if (GAME.gameState == INSTRUCTIONS) {
-                DrawTexturePro(
-                    uiTextures.menuBackground,
-                    (Rectangle){0, 0, (float)uiTextures.menuBackground.width, (float)uiTextures.menuBackground.height},
-                    (Rectangle){0, 0, (float)GAME.screen.Width, (float)GAME.screen.Height},
-                    (Vector2){0, 0},
-                    0.0f,
-                    WHITE
-                );
-                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, Fade(BLACK, 0.7f));
-
-                DrawRectangleRec(instructionsPanel, Fade(BLACK, 0.85f));
-                DrawRectangleLinesEx(instructionsPanel, 3.0f, WHITE);
-
-                DrawText("INSTRUCOES",
-                    (int)GAME.screen.Center.x - MeasureText("INSTRUCOES", 36) / 2,
-                    (int)instructionsPanel.y + 20, 36, WHITE);
-
-                // ---- conteudo da pagina aberta ----
-                const InstructionPage& page = instructionPages[instructionPage];
-
-                DrawText(page.title, (int)instructionsPanel.x + 60,
-                    (int)instructionsPanel.y + 80, 26, GOLD);
-
-                for (int i = 0; i < page.lineCount; i++) {
-                    const int lineY = (int)instructionsPanel.y + 128 + i * 30;
-                    const InstructionLine& line = page.lines[i];
-
-                    if (line.key == nullptr) {
-                        // linha corrida: ocupa a largura toda do painel
-                        DrawText(line.text, (int)instructionsPanel.x + 70, lineY, 19, LIGHTGRAY);
-                    } else {
-                        // duas colunas: tecla a esquerda, o que ela faz a direita
-                        DrawText(line.key, (int)instructionsPanel.x + 70, lineY, 19, LIGHTGRAY);
-                        DrawText(line.text, (int)instructionsPanel.x + 290, lineY, 19, WHITE);
-                    }
-                }
-
-                // ---- paginacao ----
-                const Vector2 pageCursor = GetMousePosition();
-                const char* pageLabel =
-                    TextFormat("%d / %d", instructionPage + 1, instructionPageCount);
-
-                DrawText(pageLabel,
-                    (int)GAME.screen.Center.x - MeasureText(pageLabel, 20) / 2,
-                    (int)instructionsPanel.y + 480, 20, Fade(WHITE, 0.7f));
-
-                const Rectangle pageArrows[2] =
-                    { instructionsPrevButton, instructionsNextButton };
-                const char* arrowGlyphs[2] = { "<", ">" };
-
-                for (int side = 0; side < 2; side++) {
-                    const bool arrowHovered =
-                        CheckCollisionPointRec(pageCursor, pageArrows[side]);
-
-                    DrawRectangleRec(pageArrows[side], arrowHovered ? BLUE : DARKBLUE);
-                    DrawRectangleLinesEx(pageArrows[side], 2.0f, WHITE);
-                    DrawText(arrowGlyphs[side],
-                        (int)(pageArrows[side].x + pageArrows[side].width / 2.0f) -
-                            MeasureText(arrowGlyphs[side], 24) / 2,
-                        (int)pageArrows[side].y + 13, 24, WHITE);
-                }
-
-                bool backHovered =
-                    CheckCollisionPointRec(pageCursor, instructionsBackButton);
-                DrawRectangleRec(instructionsBackButton, backHovered ? BLUE : DARKBLUE);
-                DrawRectangleLinesEx(instructionsBackButton, 2.0f, WHITE);
-                DrawText("VOLTAR",
-                    (int)(instructionsBackButton.x + instructionsBackButton.width / 2.0f) -
-                        MeasureText("VOLTAR", 20) / 2,
-                    (int)instructionsBackButton.y + 15, 20, WHITE);
+                drawInstructionsScreen();
             } else if (GAME.gameState == STATUS_TREE) {
                 Vector2 treeTopLeft = skillTreeToScreen({ 0.0f, 0.0f });
                 DrawTexturePro(
@@ -3448,7 +2758,7 @@ int main() {
                     DrawRectangleLinesEx(settingsBackButton, 2.0f, WHITE);
                     DrawText("VOLTAR", 600, 517, 20, WHITE);
                     DrawText(
-                        settingsReturnState == MENU ? "ESC: voltar para o menu"
+                        UI.settingsReturnState == MENU ? "ESC: voltar para o menu"
                                                     : "ESC: voltar para a pausa",
                         520, 590, 18, LIGHTGRAY);
                 }

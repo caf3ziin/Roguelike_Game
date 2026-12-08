@@ -51,4 +51,23 @@ void enemyMovement(std::vector<Enemy>& enemies, int enemyIndex);
 // limpeza do main(), e e por isso que a referencia de dentro nunca invalida.
 void updateEnemy(std::vector<Enemy>& enemies, int enemyIndex);
 
+// O fim de vida dos inimigos, uma vez por frame e para todos de uma vez.
+//
+// Faz quatro coisas que so fazem sentido juntas, porque todas dependem da
+// contagem de mortes DESTE frame: marca como DYING quem zerou a vida, tira do
+// vetor quem terminou a animacao de morte (soltando ouro, xp e o estilhaco),
+// despawna quem ficou longe demais, e repoe parte do que morreu.
+//
+// Separar isso em quatro funcoes exigiria passar a contagem de mortes entre
+// elas, que e exatamente o acoplamento que a separacao tentaria evitar.
+//
+// Ninguem morre DENTRO de um poder ou de uma bala: todos so tiram vida, e e
+// aqui que a morte e percebida. Um caminho so para morrer significa que ouro,
+// xp, contagem e estilhaco funcionam igual venha o golpe de onde vier.
+//
+// xpOrbMode - a configuracao de quantos orbes de xp soltar por morte. Vem de
+//             fora porque e configuracao, e configuracao mora com as outras no
+//             main().
+void updateEnemyLifecycle(XpOrbMode xpOrbMode);
+
 #endif   // ENEMIES_H
