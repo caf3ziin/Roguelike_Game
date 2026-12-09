@@ -153,7 +153,6 @@ int main() {
 
     // O dano da machadada nao e mais constante: sai de axeDamage(player), que
     // escala com o ataque fisico. No attackPower de fabrica da os mesmos 30.
-    float gameOverFadeTimer = 0.0f;
 
 
 
@@ -1064,7 +1063,7 @@ int main() {
         player.currentFrame = 0;
         player.frameTimer = 0.0f;
         GAME.worldTimeScale = 1.0f;
-        gameOverFadeTimer = 0.0f;
+        UI.gameOverFadeTimer = 0.0f;
 
         WorldGenConfig worldConfig;
         worldConfig.tileSize         = GAME.TILE;
@@ -1729,7 +1728,7 @@ int main() {
             setPlayerAnimation(PLAYER_DEAD);   // zera currentFrame e frameTimer
             player.deathTimer = 0.0f;
             player.deathHoldTimer = 0.0f;
-            gameOverFadeTimer = 0.0f;
+            UI.gameOverFadeTimer = 0.0f;
             }
         }
 
@@ -1763,7 +1762,7 @@ int main() {
 
         if (GAME.gameState == GAME_OVER) {
             GAME.worldTimeScale = 0.0f;        // mundo parado por baixo do menu
-            gameOverFadeTimer += GetFrameTime();
+            UI.gameOverFadeTimer += GetFrameTime();
 
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
                 CheckCollisionPointRec(GetMousePosition(), gameOverMenuButton)) {
@@ -2095,138 +2094,7 @@ int main() {
                     WHITE
                 );
             } else if (GAME.gameState == MAP) {
-                // ---------------- MAPA ----------------
-                // O mundo inteiro (5024x5024) espremido num quadrado na tela.
-                // O jogo fica parado enquanto isto esta aberto: a atualizacao
-                // toda e travada por PLAYING/PLAYER_DYING, e MAP nao e nenhum
-                // dos dois - entao nada anda, nada nasce e nada ataca.
-                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height,
-                    (Color){ 18, 20, 26, 255 });
-
-                DrawText("MAPA",
-                    (int)GAME.screen.Center.x - MeasureText("MAPA", 32) / 2,
-                    42, 32, GOLD);
-
-                // Area quadrada porque o mundo e quadrado: esticar para a tela
-                // inteira deformaria as distancias e o mapa mentiria.
-                const Rectangle mapArea = { 380.0f, 96.0f, 520.0f, 520.0f };
-                const float mapScale = mapArea.width / (float)GAME.world.Width;
-
-                // Converte uma posicao do mundo para o ponto dela no mapa.
-                auto toMap = [&](Vector2 worldPosition) {
-                    return (Vector2){
-                        mapArea.x + worldPosition.x * mapScale,
-                        mapArea.y + worldPosition.y * mapScale
-                    };
-                };
-
-                DrawRectangleRec(mapArea, (Color){ 34, 48, 34, 255 });   // chao
-
-                // ---- TERRENO ----
-                // Só os tiles SOLIDOS sao desenhados: o chao ja e o fundo, e
-                // varrer 24 mil tiles desenhando todos seria desenhar 24 mil
-                // retangulos por frame para pintar de verde o que ja e verde.
-                const float tileOnMap = GAME.TILE * mapScale;
-                const float tileDrawSize = tileOnMap + 1.0f;   // +1 fecha a fresta entre eles
-
-                for (int tileY = 0; tileY < GAME.MAP_H; tileY++) {
-                    for (int tileX = 0; tileX < GAME.MAP_W; tileX++) {
-                        const TileType tile = tileAt(tileX, tileY);
-
-                        if (tile == FLOOR)
-                            continue;
-
-                        DrawRectangle(
-                            (int)(mapArea.x + tileX * tileOnMap),
-                            (int)(mapArea.y + tileY * tileOnMap),
-                            (int)tileDrawSize, (int)tileDrawSize,
-                            tile == WATER ? (Color){ 40, 70, 110, 255 }
-                                          : (Color){ 52, 58, 50, 255 });
-                    }
-                }
-
-                DrawRectangleLinesEx(mapArea, 2.0f, Fade(WHITE, 0.45f));
-
-                // ---- INIMIGOS: pontinhos vermelhos ----
-                // Quem esta morrendo fica de fora: um ponto vermelho em cima de
-                // um corpo mandaria o player atacar um lugar onde nao ha mais
-                // ninguem. O chefe sai maior, que e a informacao que muda o que
-                // se faz com ela.
-                for (const Enemy& enemy : GAME.enemies) {
-                    if (enemy.enemyState == EnemyState::DYING)
-                        continue;
-
-                    const bool boss =
-                        enemy.type == MINOTAUR_1 ||
-                        enemy.type == MINOTAUR_2 ||
-                        enemy.type == MINOTAUR_3;
-
-                    const Vector2 spot = toMap(enemy.body.position);
-
-                    if (boss)
-                        DrawRectangle((int)spot.x - 3, (int)spot.y - 3, 7, 7,
-                            (Color){ 255, 90, 60, 255 });
-                    else
-                        DrawRectangle((int)spot.x - 1, (int)spot.y - 1, 3, 3,
-                            (Color){ 220, 60, 60, 255 });
-                }
-
-                // ---- ORBES DE VIDA: cruzes verdes ----
-                for (const HealthOrb& orb : GAME.run.healthOrbs) {
-                    const Vector2 spot = toMap(orb.position);
-                    const Color healGreen = { 90, 230, 110, 255 };
-
-                    DrawRectangle((int)spot.x - 5, (int)spot.y - 1, 11, 3, healGreen);
-                    DrawRectangle((int)spot.x - 1, (int)spot.y - 5, 3, 11, healGreen);
-                }
-
-                // ---- PLAYER: quadrado azul ----
-                // Desenhado por ULTIMO, para nunca sumir embaixo de um ponto de
-                // inimigo colado nele - que e justamente quando olhar o mapa
-                // mais importa.
-                {
-                    const Vector2 spot = toMap(player.body.position);
-
-                    DrawRectangle((int)spot.x - 5, (int)spot.y - 5, 10, 10,
-                        (Color){ 70, 150, 255, 255 });
-                    DrawRectangleLines((int)spot.x - 5, (int)spot.y - 5, 10, 10, WHITE);
-                }
-
-                // ---- LEGENDA ----
-                struct MapLegend { Color color; const char* label; };
-
-                const MapLegend legend[] = {
-                    { (Color){  70, 150, 255, 255 }, "voce" },
-                    { (Color){ 220,  60,  60, 255 }, "inimigos" },
-                    { (Color){ 255,  90,  60, 255 }, "chefe" },
-                    { (Color){  90, 230, 110, 255 }, "orbe de vida" }
-                };
-                const int legendCount = 4;
-
-                // Centralizada: mede tudo antes de desenhar, senao a fileira
-                // ficaria torta a cada palavra nova na legenda.
-                const int legendGap = 34;
-                int legendWidth = 0;
-
-                for (int i = 0; i < legendCount; i++)
-                    legendWidth += 18 + MeasureText(legend[i].label, 18) +
-                                   (i + 1 < legendCount ? legendGap : 0);
-
-                int legendX = (int)GAME.screen.Center.x - legendWidth / 2;
-                const int legendY = 640;
-
-                for (int i = 0; i < legendCount; i++) {
-                    DrawRectangle(legendX, legendY + 3, 12, 12, legend[i].color);
-                    DrawText(legend[i].label, legendX + 18, legendY, 18,
-                        Fade(WHITE, 0.85f));
-
-                    legendX += 18 + MeasureText(legend[i].label, 18) + legendGap;
-                }
-
-                DrawText("M ou ESC para voltar",
-                    (int)GAME.screen.Center.x -
-                        MeasureText("M ou ESC para voltar", 16) / 2,
-                    682, 16, Fade(WHITE, 0.5f));
+                drawMapScreen();
             } else {
                 BeginMode2D(camera);
                     DrawTexturePro(
@@ -2967,173 +2835,14 @@ int main() {
             }
 
             if (GAME.gameState == GAME_OVER) {
-                // escurecimento e menu entram juntos, em fade, sobre o mundo congelado
-                float fade = Clamp(gameOverFadeTimer / gameOverFadeDuration, 0.0f, 1.0f);
-
-                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, Fade(BLACK, 0.7f * fade));
-
-                DrawRectangleRec(gameOverWindow, Fade(DARKGRAY, fade));
-                DrawRectangleLinesEx(gameOverWindow, 3.0f, Fade(WHITE, fade));
-
-                DrawText("GAME OVER",
-                    (int)GAME.screen.Center.x - MeasureText("GAME OVER", 50) / 2,
-                    285, 50, Fade(RED, fade));
-
-                // A conta do ouro, aqui e nao so no HUD: este e o instante em
-                // que o player precisa entender a regra, porque e o instante em
-                // que ela custou alguma coisa.
-                const char* payoutText = (GAME.lastRunEarned > 0)
-                    ? TextFormat("%d de %d de ouro levados",
-                                 GAME.lastRunPayout, GAME.lastRunEarned)
-                    : "nenhum ouro juntado nesta run";
-
-                DrawText(payoutText,
-                    (int)GAME.screen.Center.x - MeasureText(payoutText, 20) / 2,
-                    348, 20, Fade(GOLD, fade));
-
-                bool gameOverHovered = CheckCollisionPointRec(GetMousePosition(), gameOverMenuButton);
-                DrawRectangleRec(gameOverMenuButton, Fade(gameOverHovered ? BLUE : DARKBLUE, fade));
-                DrawRectangleLinesEx(gameOverMenuButton, 2.0f, Fade(WHITE, fade));
-                DrawText("VOLTAR AO MENU",
-                    (int)(gameOverMenuButton.x + gameOverMenuButton.width / 2.0f) -
-                        MeasureText("VOLTAR AO MENU", 20) / 2,
-                    (int)gameOverMenuButton.y + 17, 20, Fade(WHITE, fade));
+                drawGameOverScreen();
             }
             if (GAME.gameState == BOSS_DEFEATED) {
-                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height,
-                    Fade(BLACK, 0.7f));
-
-                DrawRectangleRec(bossWindow, Fade((Color){ 26, 22, 30, 255 }, 0.96f));
-                DrawRectangleLinesEx(bossWindow, 3.0f, (Color){ 230, 120, 80, 255 });
-
-                const char* bossTitle = "CHEFE DERROTADO";
-                DrawText(bossTitle,
-                    (int)GAME.screen.Center.x - MeasureText(bossTitle, 40) / 2,
-                    225, 40, (Color){ 255, 150, 100, 255 });
-
-                const char* bossCount = TextFormat("minotauro %d de 3",
-                    GAME.bossesKilled);
-                DrawText(bossCount,
-                    (int)GAME.screen.Center.x - MeasureText(bossCount, 18) / 2,
-                    276, 18, Fade(WHITE, 0.65f));
-
-                // A informacao que decide o clique: o ouro saiu do risco.
-                const char* bankedText = TextFormat("%d de ouro garantido",
-                    GAME.bankedGold);
-                DrawText(bankedText,
-                    (int)GAME.screen.Center.x - MeasureText(bankedText, 28) / 2,
-                    324, 28, GOLD);
-
-                const char* bankedHint =
-                    "nem morrendo voce perde esse ouro agora";
-                DrawText(bankedHint,
-                    (int)GAME.screen.Center.x - MeasureText(bankedHint, 15) / 2,
-                    362, 15, Fade(WHITE, 0.55f));
-
-                const Vector2 bossCursor = GetMousePosition();
-
-                const bool bossContinueHovered =
-                    CheckCollisionPointRec(bossCursor, bossContinueButton);
-                DrawRectangleRec(bossContinueButton,
-                    bossContinueHovered ? (Color){ 30, 120, 60, 255 }
-                                        : (Color){ 20, 80, 45, 255 });
-                DrawRectangleLinesEx(bossContinueButton, 2.0f, WHITE);
-                DrawText("CONTINUAR",
-                    (int)(bossContinueButton.x + bossContinueButton.width / 2.0f) -
-                        MeasureText("CONTINUAR", 20) / 2,
-                    (int)bossContinueButton.y + 12, 20, WHITE);
-                DrawText("so o ouro novo volta ao risco",
-                    (int)(bossContinueButton.x + bossContinueButton.width / 2.0f) -
-                        MeasureText("so o ouro novo volta ao risco", 11) / 2,
-                    (int)bossContinueButton.y + 36, 11, Fade(WHITE, 0.65f));
-
-                const bool bossMenuHovered =
-                    CheckCollisionPointRec(bossCursor, bossMenuButton);
-                DrawRectangleRec(bossMenuButton, bossMenuHovered ? BLUE : DARKBLUE);
-                DrawRectangleLinesEx(bossMenuButton, 2.0f, WHITE);
-                DrawText("VOLTAR AO MENU",
-                    (int)(bossMenuButton.x + bossMenuButton.width / 2.0f) -
-                        MeasureText("VOLTAR AO MENU", 20) / 2,
-                    (int)bossMenuButton.y + 12, 20, WHITE);
-                DrawText("encerra a run e gasta na arvore",
-                    (int)(bossMenuButton.x + bossMenuButton.width / 2.0f) -
-                        MeasureText("encerra a run e gasta na arvore", 11) / 2,
-                    (int)bossMenuButton.y + 36, 11, Fade(WHITE, 0.65f));
+                drawBossDefeatedScreen();
             }
 
             if (GAME.gameState == VICTORY) {
-                DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height,
-                    Fade(BLACK, 0.75f));
-
-                DrawRectangleRec(victoryWindow, Fade((Color){ 24, 28, 38, 255 }, 0.95f));
-                DrawRectangleLinesEx(victoryWindow, 3.0f, GOLD);
-
-                DrawText("VITORIA",
-                    (int)GAME.screen.Center.x - MeasureText("VITORIA", 54) / 2,
-                    185, 54, GOLD);
-
-                const char* victorySubtitle = "os tres minotauros cairam";
-                DrawText(victorySubtitle,
-                    (int)GAME.screen.Center.x - MeasureText(victorySubtitle, 18) / 2,
-                    250, 18, Fade(WHITE, 0.7f));
-
-                // Resumo da run. Linha a linha, com o rotulo a esquerda e o
-                // numero a direita, para a coluna de numeros ficar alinhada.
-                const int minutes = (int)(GAME.run.elapsed / 60.0f);
-                const int seconds = (int)GAME.run.elapsed % 60;
-
-                // Uma linha por vez, e NAO um array montado antes do desenho:
-                // o TextFormat do raylib so tem quatro buffers rotativos, e as
-                // cinco linhas daqui guardadas de uma vez faziam a primeira
-                // ("tempo") mostrar o valor da ultima ("poderes"). Era o mesmo
-                // defeito do quadro de status.
-                int summaryY = 296;
-
-                auto victoryLine = [&](const char* label, const char* value) {
-                    DrawText(label, 380, summaryY, 20, Fade(WHITE, 0.75f));
-                    DrawText(value, 900 - MeasureText(value, 20), summaryY, 20, WHITE);
-                    summaryY += 30;
-                };
-
-                victoryLine("tempo", TextFormat("%d:%02d", minutes, seconds));
-                victoryLine("nivel alcancado", TextFormat("%d", GAME.run.level));
-                victoryLine("inimigos mortos",
-                            TextFormat("%d", GAME.normalEnemiesKilled));
-                victoryLine("ouro da run",
-                            TextFormat("%d", GAME.bankedGold + GAME.runGold));
-                victoryLine("poderes", TextFormat("%d / %d",
-                            GAME.powers.usedSlots(), powerSlotCount));
-
-                const Vector2 victoryCursor = GetMousePosition();
-
-                const bool continueHovered =
-                    CheckCollisionPointRec(victoryCursor, victoryContinueButton);
-                DrawRectangleRec(victoryContinueButton,
-                    continueHovered ? (Color){ 30, 120, 60, 255 }
-                                    : (Color){ 20, 80, 45, 255 });
-                DrawRectangleLinesEx(victoryContinueButton, 2.0f, WHITE);
-                DrawText("CONTINUAR",
-                    (int)(victoryContinueButton.x + victoryContinueButton.width / 2.0f) -
-                        MeasureText("CONTINUAR", 20) / 2,
-                    (int)victoryContinueButton.y + 12, 20, WHITE);
-                DrawText("os inimigos nao param de piorar",
-                    (int)(victoryContinueButton.x + victoryContinueButton.width / 2.0f) -
-                        MeasureText("os inimigos nao param de piorar", 12) / 2,
-                    (int)victoryContinueButton.y + 36, 12, Fade(WHITE, 0.65f));
-
-                const bool victoryMenuHovered =
-                    CheckCollisionPointRec(victoryCursor, victoryMenuButton);
-                DrawRectangleRec(victoryMenuButton,
-                    victoryMenuHovered ? BLUE : DARKBLUE);
-                DrawRectangleLinesEx(victoryMenuButton, 2.0f, WHITE);
-                DrawText("VOLTAR AO MENU",
-                    (int)(victoryMenuButton.x + victoryMenuButton.width / 2.0f) -
-                        MeasureText("VOLTAR AO MENU", 20) / 2,
-                    (int)victoryMenuButton.y + 12, 20, WHITE);
-                DrawText("o ouro ja esta salvo",
-                    (int)(victoryMenuButton.x + victoryMenuButton.width / 2.0f) -
-                        MeasureText("o ouro ja esta salvo", 12) / 2,
-                    (int)victoryMenuButton.y + 36, 12, Fade(WHITE, 0.65f));
+                drawVictoryScreen();
             }
             if (GAME.gameState == MENU || GAME.gameState == STATUS_TREE)
                 DrawText(TextFormat("GOLD: %d", GAME.gold), GAME.screen.Width - 180, 20, 24, GOLD);

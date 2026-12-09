@@ -42,4 +42,17 @@ void drawDifficultyScreen();
 // instructionsContent.h.
 void drawInstructionsScreen();
 
+// O MAPA (tecla M): o mundo inteiro reduzido numa planta, com o terreno, os
+// inimigos como pontinhos, os orbes de vida como cruzes e o player como um
+// quadrado. Nao usa a camera: desenha tudo em escala propria, porque o ponto
+// dele e justamente mostrar o que esta FORA da tela.
+void drawMapScreen();
+
+// As tres telas de fim de run. Todas desenhadas por CIMA do mundo, que
+// continua la atras - por isso cada uma comeca escurecendo a tela inteira em
+// vez de limpar o fundo.
+void drawGameOverScreen();
+void drawBossDefeatedScreen();
+void drawVictoryScreen();
+
 #endif   // USER_INTERFACE_H

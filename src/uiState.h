@@ -40,6 +40,12 @@ struct UiState {
 
     // Tempo restante do aviso de save apagado (CTRL+F10) na tela.
     float saveResetMessageTimer = 0.0f;
+
+    // Quanto tempo ja passou desde que a tela de GAME OVER abriu. E o que faz
+    // o preto entrar escurecendo em vez de aparecer de uma vez. Zerado em todo
+    // comeco de run e em toda volta ao menu, nao so na morte: se sobrasse
+    // valor de uma run anterior, a tela seguinte ja nasceria no escuro.
+    float gameOverFadeTimer = 0.0f;
 };
 
 extern UiState UI;
