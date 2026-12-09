@@ -27,6 +27,8 @@
 #ifndef USER_INTERFACE_H
 #define USER_INTERFACE_H
 
+#include "gameTypes.h"
+
 // O menu principal, com os cinco botoes empilhados. Tambem e desenhado por
 // tras das configuracoes abertas pelo menu - senao o fundo cairia no desenho
 // do mundo, com os inimigos de alguma run velha aparecendo atras da janela.
@@ -54,5 +56,38 @@ void drawMapScreen();
 void drawGameOverScreen();
 void drawBossDefeatedScreen();
 void drawVictoryScreen();
+
+// O QUADRO DE STATUS DA RUN: a lista de atributos com o valor de agora, usada
+// em duas telas - na PAUSA e na tela de MELHORIA DE NIVEL.
+//
+// Era uma lambda do main() que capturava tudo por referencia, e nao usava nada
+// disso: le so o GAME e o player. Por isso saiu como funcao livre.
+//
+// E a aritmetica mais delicada da interface. Duas razoes:
+//
+// 1. O `tools/dev/layout_status.py` REPETE esta conta em Python, porque
+//    enquanto ela morava no main() a suite em C++ nao alcancava. Mudar um
+//    passo aqui obriga a mudar la - ou o script passa a desenhar uma maquete
+//    que nao corresponde a tela. Agora que esta em modulo, da para cobrir com
+//    teste de verdade e aposentar essa duplicacao.
+//
+// 2. E a tela do bug do TextFormat (secao 5 do ARQUITETURA.md): sao 14 linhas
+//    de status, e montar as quatro primeiras antes de desenhar faz as quatro
+//    apontarem para o mesmo buffer. Formate e desenhe na mesma linha, uma por
+//    vez.
+//
+// area - o retangulo onde o quadro cabe. Vem de fora porque as duas telas
+//        chamam com retangulos diferentes (pauseStatsPanel e
+//        levelUpStatsPanel), e e o que permite a mesma conta servir as duas.
+void drawRunStatsPanel(Rectangle area);
+
+// A TELA DE MELHORIA DE NIVEL: as cartas sorteadas, e o quadro de status
+// quando o jogador o abre.
+//
+// Le tudo do UI: quais retangulos as cartas ocupam (levelUpCards), se a tela
+// e de poder ou de status (levelUpIsPower) e se o quadro esta aberto
+// (levelUpStatsOpen). Quem sorteia as cartas e abre a tela continua no
+// main(); aqui so se desenha o que ja foi decidido.
+void drawLevelUpScreen();
 
 #endif   // USER_INTERFACE_H

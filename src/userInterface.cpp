@@ -11,6 +11,8 @@
 #include "instructionsContent.h"
 #include "tuning.h"
 
+#include <cstring>
+
 using namespace std;
 
 // Cor de cada modo: verde calmo, azul neutro, vermelho de aviso. static porque
@@ -650,4 +652,422 @@ void drawVictoryScreen() {
         (int)(victoryMenuButton.x + victoryMenuButton.width / 2.0f) -
             MeasureText("o ouro ja esta salvo", 12) / 2,
         (int)victoryMenuButton.y + 36, 12, Fade(WHITE, 0.65f));
+}
+
+// ---------------- QUADRO DE STATUS DA RUN ----------------
+// Um desenho so, usado na pausa E na tela de melhoria. Com dois stats de
+// dano e seis poderes, o player precisa de um lugar onde conferir o que ele
+// de fato tem - antes disso a unica forma era contar as cartas de cabeca.
+// ---- CUIDADO AO MEXER AQUI: NAO GUARDE TextFormat() PARA DEPOIS ----
+// O TextFormat do raylib devolve ponteiro para um de apenas QUATRO buffers
+// estaticos rotativos (MAX_TEXTFORMAT_BUFFERS, no rtext.c). A primeira
+// versao deste quadro montava as 14 linhas num array e so dai desenhava:
+// na hora do desenho, 10 dos 14 ponteiros ja tinham sido reescritos por
+// chamadas posteriores, e o quadro mostrava o numero de OUTRA linha em cada
+// uma delas (o "ataque fisico" mostrava o vampirismo, a "vida" mostrava o
+// cooldown do dash). Nao dava erro de compilacao nem crash: so numero
+// errado na tela.
+//
+// Por isso cada linha aqui e formatada e desenhada na mesma chamada, uma
+// por vez, e nenhum const char* de TextFormat sobrevive a linha dele.
+//
+// A outra mudanca e de linguagem: o quadro agora fala como as CARTAS
+// falam. A carta diz "+40% no raio de coleta" e o quadro dizia "raio de
+// coleta 100%" - com o valor de fabrica aparecendo como 100%, que se le
+// como "ja esta no maximo". Mesma coisa no alcance (a carta em %, o quadro
+// em pixels) e na perfuracao (a carta "atravessa 2", o quadro
+// "perfuracao 2"). Agora os dois dizem a mesma coisa do mesmo jeito, e
+// zero virou palavra ("nao fere", "nenhuma") - um 0 numa coluna de numeros
+// se le como defeito, nao como "ainda nao peguei".
+void drawRunStatsPanel(Rectangle area) {
+    DrawRectangleRec(area, Fade((Color){ 18, 20, 28, 255 }, 0.96f));
+    DrawRectangleLinesEx(area, 2.0f, Fade(WHITE, 0.55f));
+
+    DrawText("STATUS DA RUN", (int)area.x + 18, (int)area.y + 14, 20, GOLD);
+
+    const int padding    = 18;
+    const int statFont   = 16;
+    const int statStep   = 19;
+    const int headerFont = 15;
+    const int headerAbove = 12;   // respiro antes de um titulo de secao
+    const int headerBelow = 7;
+
+    const int labelX     = (int)area.x + padding;
+    const int valueRight = (int)(area.x + area.width) - padding;
+
+    // Os valores de fabrica, para medir o quanto se andou a partir deles em
+    // vez de repetir os numeros aqui. Mesmo recurso do upgradeStatusLine.
+    const PlayerRunStats base;
+
+    int lineY = (int)area.y + 46;
+
+    // Titulo de secao com uma regrinha fina do lado. Quatorze linhas
+    // soltas eram uma parede: agrupadas, o olho acha o que procura.
+    auto section = [&](const char* name, bool first) {
+        if (!first)
+            lineY += headerAbove;
+
+        DrawText(name, labelX, lineY, headerFont, Fade(GOLD, 0.8f));
+
+        const float ruleY = (float)lineY + headerFont * 0.5f;
+        const float ruleX = (float)labelX + MeasureText(name, headerFont) + 10.0f;
+
+        DrawLineEx((Vector2){ ruleX, ruleY },
+                   (Vector2){ (float)valueRight, ruleY },
+                   1.0f, Fade(GOLD, 0.2f));
+
+        lineY += headerFont + headerBelow;
+    };
+
+    // Uma linha: rotulo na esquerda, valor encostado na direita para a
+    // coluna de numeros ficar alinhada.
+    auto stat = [&](const char* label, const char* value, Color color) {
+        DrawText(label, labelX, lineY, statFont, Fade(WHITE, 0.55f));
+        DrawText(value, valueRight - MeasureText(value, statFont), lineY,
+                 statFont, color);
+
+        lineY += statStep;
+    };
+
+    // Cinza para o que o player ainda nao tem: distingue de relance "nao
+    // peguei" de "peguei e e isso".
+    const Color vazio   = Fade(WHITE, 0.3f);
+    const Color fisico  = { 255, 170, 90, 255 };
+    const Color magico  = { 170, 140, 255, 255 };
+
+    // ---------------- DANO ----------------
+    // Primeiro e colorido: e a pergunta que faz o player abrir o quadro.
+    section("DANO", true);
+
+    // A MESMA conta do disparo (attackPower x damageScale), e nao o
+    // attackPower cru: se algum dia o damageScale voltar a ser mexido, o
+    // quadro acompanha sozinho em vez de mentir.
+    stat("dano por bala",
+         TextFormat("%d", (int)(player.attackPower * player.damageScale)),
+         fisico);
+
+    stat("ataque magico", TextFormat("%d", player.magicPower), magico);
+
+    // Machado e investida agora escalam com o ataque fisico. Antes eram
+    // numeros fixos (30 e 25/50/75) contra inimigo que multiplica a vida
+    // por 3 na run, e o quadro dizia "ataque fisico" para um stat que so
+    // mexia na bala.
+    if (GAME.axeOwned)
+        stat("machado", TextFormat("%d por golpe", axeDamage(player)), fisico);
+    else
+        stat("machado", "nao tem", vazio);
+
+    const int dashHit = dashHitDamage(player);
+
+    if (dashHit > 0)
+        stat("investida (dash)", TextFormat("%d por inimigo", dashHit), fisico);
+    else
+        stat("investida (dash)", "nao fere", vazio);
+
+    if (player.lifeSteal > 0)
+        stat("vida por morte", TextFormat("+%d", player.lifeSteal), WHITE);
+    else
+        stat("vida por morte", "nenhuma", vazio);
+
+    // ---------------- DEFENSIVO ----------------
+    section("DEFENSIVO", false);
+
+    stat("vida", TextFormat("%d / %d", player.healthPoints,
+                            player.maxHealthPoints), WHITE);
+
+    // A defesa corta uma porcentagem do dano recebido, entao e assim que
+    // ela aparece: "defesa 12" nao dizia de que 12 se tratava.
+    if (player.defense > 0)
+        stat("dano recebido", TextFormat("-%d%%", player.defense), WHITE);
+    else
+        stat("dano recebido", "cheio", vazio);
+
+    if (player.healthRegen > 0.0f)
+        stat("regeneracao", TextFormat("+%.1f por seg", player.healthRegen), WHITE);
+    else
+        stat("regeneracao", "nenhuma", vazio);
+
+    // ---------------- TIRO ----------------
+    section("TIRO", false);
+
+    // "disparo", e nao "tiro": com o leque da ESCOPETA um disparo solta
+    // varias balas, e "tiros por seg" nao dizia qual dos dois era.
+    stat("cadencia",
+         TextFormat("%.2f disparo/s", player.attackDelay > 0.0f
+                    ? 1.0f / player.attackDelay : 0.0f), WHITE);
+
+    stat("balas por disparo", TextFormat("%d", player.projectileCount), WHITE);
+
+    // Perfuracao conta inimigos A MAIS, igual a carta: "perfuracao 0" se
+    // lia como "a bala nao acerta ninguem".
+    if (player.projectilePierce > 0)
+        stat("atravessa", TextFormat("+%d inimigos", player.projectilePierce), WHITE);
+    else
+        stat("atravessa", "nao atravessa", vazio);
+
+    // Em % do padrao, como a carta diz. Pixel percorrido nao e unidade que
+    // o player tenha como julgar.
+    const int rangeBonus = base.projectileRange > 0.0f
+        ? (int)roundf((player.projectileRange / base.projectileRange - 1.0f) * 100.0f)
+        : 0;
+
+    if (rangeBonus != 0)
+        stat("alcance", TextFormat("+%d%%", rangeBonus), WHITE);
+    else
+        stat("alcance", "padrao", vazio);
+
+    // ---------------- MOVIMENTO ----------------
+    section("MOVIMENTO", false);
+
+    // Absoluto E o quanto subiu: o absoluto e o que compara com a
+    // velocidade do inimigo (zumbi 2,0, lobo 3,5), e o ganho e o que
+    // conversa com a carta.
+    const float speedBonus = player.speed - base.speed;
+
+    if (speedBonus > 0.05f)
+        stat("velocidade", TextFormat("%.1f  (+%.1f)", player.speed, speedBonus), WHITE);
+    else
+        stat("velocidade", TextFormat("%.1f", player.speed), WHITE);
+
+    stat("dash a cada", TextFormat("%.1fs", player.dashCooldown), WHITE);
+
+    const int magnetBonus =
+        (int)roundf((player.magnetScale - base.magnetScale) * 100.0f);
+
+    if (magnetBonus != 0)
+        stat("raio de coleta", TextFormat("+%d%%", magnetBonus), WHITE);
+    else
+        stat("raio de coleta", "padrao", vazio);
+
+    // ---------------- PODERES ----------------
+    // Buffer proprio em vez de TextFormat: o titulo e lido duas vezes
+    // dentro do section (MeasureText e DrawText), e aqui o ponteiro
+    // atravessa uma chamada de funcao. Funciona com TextFormat hoje, mas e
+    // justo o tipo de ponteiro emprestado que criou o bug aqui em cima.
+    char powersTitle[48];
+    snprintf(powersTitle, sizeof(powersTitle), "PODERES  %d / %d",
+             GAME.powers.usedSlots(), powerSlotCount);
+
+    section(powersTitle, false);
+
+    bool anyPower = false;
+
+    for (int i = 0; i < POWER_COUNT; i++) {
+        if (GAME.powers.level[i] <= 0)
+            continue;
+
+        anyPower = true;
+
+        // O dano por acerto e o que torna o "ataque magico" legivel: ele
+        // sozinho e multiplicador, e poder nenhum causa exatamente aquele
+        // numero (o CHICOTE bate 0,70x e o RELAMPAGO 1,40x no nivel 1).
+        const int hit = powerHitDamage(i, GAME.powers.level[i], player.magicPower);
+
+        stat(POWERS[i].name,
+             TextFormat("nivel %d, %d por acerto", GAME.powers.level[i], hit),
+             magico);
+    }
+
+    if (!anyPower)
+        stat("nenhum ainda", "", vazio);
+}
+
+void drawLevelUpScreen() {
+    DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, Fade(BLACK, 0.75f));
+
+    const char* levelText = TextFormat("NIVEL %d", GAME.run.level);
+    DrawText(levelText,
+        (int)GAME.screen.Center.x - MeasureText(levelText, 54) / 2,
+        90, 54, SKYBLUE);
+
+    // A tela de poder se anuncia: ela e rara (de cinco em cinco
+    // niveis) e as cartas nela valem um slot, entao nao pode
+    // parecer com a de status.
+    const char* subtitle = UI.levelUpIsPower ? "ESCOLHA UM PODER"
+                                          : "ESCOLHA UMA MELHORIA";
+    DrawText(subtitle,
+        (int)GAME.screen.Center.x - MeasureText(subtitle, 24) / 2,
+        160, 24, UI.levelUpIsPower ? (Color){ 190, 130, 255, 255 } : WHITE);
+
+    if (UI.levelUpIsPower) {
+        const char* slotsText = TextFormat("SLOTS DE PODER: %d / %d",
+            GAME.powers.usedSlots(), powerSlotCount);
+
+        DrawText(slotsText,
+            (int)GAME.screen.Center.x - MeasureText(slotsText, 16) / 2,
+            190, 16, Fade(WHITE, 0.65f));
+    }
+
+    const Vector2 cardCursor = GetMousePosition();
+
+    for (int slot = 0; slot < GAME.run.choiceCount; slot++) {
+        const int choice = GAME.run.choices[slot];
+
+        if (choice < 0)
+            continue;
+
+        const Rectangle card = UI.levelUpCards[slot];
+        const bool cardHovered = CheckCollisionPointRec(cardCursor, card);
+        const bool cardSelected = GAME.run.selected == slot;
+
+        // A marcada ganha borda dourada e grossa; o hover e so um
+        // realce mais fraco, para os dois estados nao se confundirem.
+        DrawRectangleRec(card,
+            cardSelected ? Fade(GOLD, 0.18f)
+                         : (cardHovered ? DARKGRAY : Fade(DARKGRAY, 0.75f)));
+        DrawRectangleLinesEx(card,
+            cardSelected ? 5.0f : (cardHovered ? 3.0f : 2.0f),
+            cardSelected ? GOLD : (cardHovered ? SKYBLUE : WHITE));
+
+        // Nome e descricao vem de tabelas diferentes conforme o
+        // tipo da tela, mas tudo abaixo daqui desenha igual.
+        const char* name = UI.levelUpIsPower ? POWERS[choice].name
+                                          : UPGRADES[choice].name;
+        DrawText(name,
+            (int)(card.x + card.width / 2.0f) - MeasureText(name, 26) / 2,
+            (int)card.y + 40, 26,
+            UI.levelUpIsPower ? (Color){ 200, 150, 255, 255 } : GOLD);
+
+        // A descricao e quebrada em duas linhas no espaco: carta de
+        // 300px nao cabe as frases maiores numa linha so.
+        const char* description = UI.levelUpIsPower
+            ? POWERS[choice].description
+            : UPGRADES[choice].description;
+        int breakAt = -1;
+
+        if (MeasureText(description, 18) > (int)card.width - 30) {
+            const int middle = (int)strlen(description) / 2;
+
+            for (int offset = 0; offset < middle; offset++) {
+                if (description[middle + offset] == ' ') { breakAt = middle + offset; break; }
+                if (description[middle - offset] == ' ') { breakAt = middle - offset; break; }
+            }
+        }
+
+        if (breakAt < 0) {
+            DrawText(description,
+                (int)(card.x + card.width / 2.0f) - MeasureText(description, 18) / 2,
+                (int)card.y + 110, 18, LIGHTGRAY);
+        } else {
+            char firstLine[128] = { 0 };
+            const int firstLength =
+                breakAt < (int)sizeof(firstLine) - 1 ? breakAt : (int)sizeof(firstLine) - 1;
+
+            memcpy(firstLine, description, firstLength);
+
+            DrawText(firstLine,
+                (int)(card.x + card.width / 2.0f) - MeasureText(firstLine, 18) / 2,
+                (int)card.y + 110, 18, LIGHTGRAY);
+            DrawText(description + breakAt + 1,
+                (int)(card.x + card.width / 2.0f) -
+                    MeasureText(description + breakAt + 1, 18) / 2,
+                (int)card.y + 136, 18, LIGHTGRAY);
+        }
+
+        // O que esta melhoria ja rendeu, no rodape da carta. Quem
+        // monta o texto e o runProgression, porque o numero de cada
+        // uma sai da mesma tabela que define o efeito dela.
+        char status[64] = { 0 };
+
+        const bool hasStatus = UI.levelUpIsPower
+            ? powerStatusLine(choice, GAME.powers,
+                              status, (int)sizeof(status))
+            : upgradeStatusLine(choice, player, GAME.run,
+                                status, (int)sizeof(status));
+
+        if (hasStatus) {
+            // Cai para 14 se nao couber: os textos foram escritos
+            // para caber em 16, mas um numero grande (+144% de
+            // alcance) pode estourar, e cortar seria pior.
+            int statusSize = 16;
+
+            if (MeasureText(status, statusSize) > (int)card.width - 24)
+                statusSize = 14;
+
+            DrawText(status,
+                (int)(card.x + card.width / 2.0f) -
+                    MeasureText(status, statusSize) / 2,
+                (int)(card.y + card.height) - 40, statusSize,
+                Fade(WHITE, 0.6f));
+        }
+    }
+
+    // ---- botao do quadro de status ----
+    // No canto, longe das cartas: quem nao quiser nem repara. O
+    // rotulo diz o que o clique FAZ, nao o que esta acontecendo.
+    {
+        const bool statsHovered =
+            CheckCollisionPointRec(cardCursor, levelUpStatsButton);
+
+        DrawRectangleRec(levelUpStatsButton,
+            statsHovered ? (Color){ 60, 60, 80, 255 }
+                         : (Color){ 38, 38, 52, 255 });
+        DrawRectangleLinesEx(levelUpStatsButton, 2.0f, Fade(WHITE, 0.6f));
+
+        const char* statsLabel =
+            UI.levelUpStatsOpen ? "FECHAR STATUS" : "VER STATUS";
+
+        DrawText(statsLabel,
+            (int)(levelUpStatsButton.x + levelUpStatsButton.width / 2.0f) -
+                MeasureText(statsLabel, 18) / 2,
+            (int)levelUpStatsButton.y + 13, 18, WHITE);
+    }
+
+    // ---- botao de confirmar ----
+    // Cinza e inerte enquanto nada esta marcado; verde e clicavel
+    // assim que uma carta e escolhida.
+    {
+        const bool confirmReady = GAME.run.selected >= 0;
+        const bool confirmHovered = confirmReady &&
+            CheckCollisionPointRec(cardCursor, levelUpConfirmButton);
+
+        DrawRectangleRec(levelUpConfirmButton,
+            confirmReady ? (confirmHovered ? LIME : DARKGREEN)
+                         : Fade(DARKGRAY, 0.6f));
+        DrawRectangleLinesEx(levelUpConfirmButton, 2.0f,
+            confirmReady ? WHITE : Fade(WHITE, 0.3f));
+
+        const char* confirmText =
+            confirmReady ? "CONFIRMAR" : "ESCOLHA UMA CARTA";
+        const int confirmSize = 22;
+
+        DrawText(confirmText,
+            (int)(levelUpConfirmButton.x + levelUpConfirmButton.width / 2.0f) -
+                MeasureText(confirmText, confirmSize) / 2,
+            (int)levelUpConfirmButton.y + 16, confirmSize,
+            confirmReady ? WHITE : Fade(WHITE, 0.45f));
+    }
+
+    // O quadro aberto fica POR CIMA das cartas, com um veu atras:
+    // enquanto ele esta aberto a tela inteira e sobre ele.
+    if (UI.levelUpStatsOpen) {
+        DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height,
+            Fade(BLACK, 0.65f));
+        drawRunStatsPanel(levelUpStatsPanel);
+
+        const char* closeHint = "clique em FECHAR STATUS para voltar";
+        DrawText(closeHint,
+            (int)GAME.screen.Center.x - MeasureText(closeHint, 14) / 2,
+            (int)(levelUpStatsPanel.y + levelUpStatsPanel.height) + 10,
+            14, Fade(WHITE, 0.5f));
+
+        // O botao e redesenhado por cima do veu: ele e a unica
+        // coisa clicavel enquanto o quadro esta aberto.
+        DrawRectangleRec(levelUpStatsButton, (Color){ 60, 60, 80, 255 });
+        DrawRectangleLinesEx(levelUpStatsButton, 2.0f, WHITE);
+        DrawText("FECHAR STATUS",
+            (int)(levelUpStatsButton.x + levelUpStatsButton.width / 2.0f) -
+                MeasureText("FECHAR STATUS", 18) / 2,
+            (int)levelUpStatsButton.y + 13, 18, WHITE);
+    }
+
+    // Avisa que ainda vem mais escolha, senao o player estranha a
+    // tela reabrir sozinha depois de confirmar.
+    if (GAME.run.pendingLevelUps > 1) {
+        const char* queued =
+            TextFormat("+%d nivel(is) na fila", GAME.run.pendingLevelUps - 1);
+        DrawText(queued,
+            (int)GAME.screen.Center.x - MeasureText(queued, 20) / 2,
+            610, 20, Fade(SKYBLUE, 0.8f));
+    }
 }

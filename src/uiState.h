@@ -27,6 +27,7 @@
 #define UI_STATE_H
 
 #include "gameTypes.h"
+#include "uiLayout.h"   // levelUpMaxCards
 
 struct UiState {
     // Pagina aberta na tela COMO JOGAR.
@@ -40,6 +41,21 @@ struct UiState {
 
     // Tempo restante do aviso de save apagado (CTRL+F10) na tela.
     float saveResetMessageTimer = 0.0f;
+
+    // ---- TELA DE MELHORIA DE NIVEL ----
+    // As cartas deixaram de ser tres fixas: o ramo ESCOLHA da arvore
+    // acrescenta uma quarta e uma quinta. Com mais cartas elas estreitam para
+    // caber nos 1280 - por isso a posicao e calculada em vez de escrita a mao.
+    Rectangle levelUpCards[levelUpMaxCards] = {};
+
+    // Esta aberto o quadro de status na tela de melhoria? Nao carrega aberto
+    // para a tela seguinte: e fechado a cada escolha.
+    bool levelUpStatsOpen = false;
+
+    // A tela aberta e de PODER ou de status? E de poder de powerLevelInterval
+    // em powerLevelInterval niveis. Mora aqui, e nao dentro de quem sorteia,
+    // porque o desenho E o clique precisam saber de que tipo ela e.
+    bool levelUpIsPower = false;
 
     // Quanto tempo ja passou desde que a tela de GAME OVER abriu. E o que faz
     // o preto entrar escurecendo em vez de aparecer de uma vez. Zerado em todo
