@@ -10,11 +10,14 @@
 // frame. Quem esta mais abaixo na tela e desenhado por ultimo, senao um
 // arbusto aparece por cima de quem esta na frente dele.
 //
-// Nenhuma das duas recebe a camera. Elas desenham em coordenada de mundo e
-// pronto; quem abriu o BeginMode2D e o main(), e e ele que sabe da camera.
+// As duas de sprite nao recebem a camera: desenham em coordenada de mundo e
+// pronto. Quem recebe e o drawWorld(), que abre e fecha o BeginMode2D e
+// precisa dela para o grid de debug.
 
 #ifndef WORLD_DRAW_H
 #define WORLD_DRAW_H
+
+#include "gameTypes.h"
 
 // Desenha um inimigo do vetor GAME.enemies: a folha de animacao certa para o
 // estado dele, com a ancora propria daquela animacao, mais o pisca de dano, a
@@ -28,5 +31,21 @@ void drawEnemySprite(int index);
 // invulnerabilidade (cuja COR diz de onde veio a imunidade) e, no modo debug,
 // a caixa de colisao.
 void drawPlayerSprite();
+
+// O MUNDO INTEIRO, um frame. Abre e fecha o BeginMode2D por conta propria.
+//
+// Desenha, nesta ordem: o chao, os props rasteiros, o grid de colisao (so no
+// debug), os drops, as balas, os efeitos, e por fim a FILA ORDENADA POR Y, que
+// e onde props, inimigos e player sao intercalados - quem esta mais abaixo na
+// tela e desenhado por ultimo.
+//
+// camera       - para o BeginMode2D e para o grid de colisao do modo debug,
+//                que precisa saber que pedaco do mundo cabe na tela.
+//
+// visibleWorld - o retangulo visivel, usado para nao desenhar o que esta fora
+//                da tela. Vem de fora, e nao e recalculado aqui, porque o
+//                main() ja o calculou antes do laco de desenho e o mesmo valor
+//                tem que servir para tudo que corta pelo que esta visivel.
+void drawWorld(Camera2D camera, Rectangle visibleWorld);
 
 #endif   // WORLD_DRAW_H
