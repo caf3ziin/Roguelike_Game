@@ -1383,3 +1383,30 @@ void drawPauseAndSettings(XpOrbMode xpOrbMode) {
             520, 590, 18, LIGHTGRAY);
     }
 }
+
+void handleInstructionsInput() {
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), instructionsBackButton)) {
+        GAME.gameState = MENU;
+    }
+
+    // Troca de pagina pelo mouse ou pelas setas do teclado. O modulo
+    // com + instructionPageCount cobre o lado negativo: em C, -1 % 3
+    // da -1, e a pagina viraria indice invalido.
+    int pageStep = 0;
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (CheckCollisionPointRec(GetMousePosition(), instructionsPrevButton))
+            pageStep = -1;
+        else if (CheckCollisionPointRec(GetMousePosition(), instructionsNextButton))
+            pageStep = 1;
+    }
+
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) pageStep = -1;
+    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) pageStep = 1;
+
+    if (pageStep != 0) {
+        UI.instructionPage =
+            (UI.instructionPage + pageStep + instructionPageCount) % instructionPageCount;
+    }
+}

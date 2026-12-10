@@ -91,6 +91,17 @@ Vector2 GetMousePosition(void) {
     return (Vector2){ 0.0f, 0.0f };
 }
 
+// Entrada: ninguem aperta nada. Sao CONSULTAS, entao devolvem valor fixo em
+// vez de no-op - e o que mantem a impressao digital igual em toda execucao.
+// Um teste que precise simular clique vai ter que trocar isto por um stub que
+// GRAVE o que foi perguntado, nao um que responda sempre a mesma coisa.
+bool IsKeyPressed(int key)             { (void)key; return false; }
+bool IsKeyDown(int key)                { (void)key; return false; }
+bool IsMouseButtonPressed(int button)  { (void)button; return false; }
+bool IsMouseButtonDown(int button)     { (void)button; return false; }
+bool IsMouseButtonReleased(int button) { (void)button; return false; }
+float GetMouseWheelMove(void)          { return 0.0f; }
+
 // Estas duas sao texto puro, sem nada de janela: valem a implementacao de
 // verdade. Um stub que devolvesse valor fixo faria o teste medir o stub.
 unsigned int TextLength(const char* text) {

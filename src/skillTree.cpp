@@ -10,6 +10,9 @@
 #include "skillTreeDescriptions.h"
 #include "economy.h"
 #include "tuning.h"
+#include "saveFile.h"
+
+#include <cstdio>   // remove(), para apagar o save
 
 using namespace std;
 
@@ -285,4 +288,178 @@ void drawSkillTree() {
         20,
         WHITE
     );
+}
+
+void applySkillLevels() {
+    const Players playerDefaults;
+
+    player.attackPower = playerDefaults.attackPower + player.attackLevel * attackPowerPerLevel;
+    player.magicPower  = playerDefaults.magicPower  + player.arcaneLevel * magicPowerPerLevel;
+    player.defense     = playerDefaults.defense     + player.defenseLevel * defensePerLevel;
+    player.speed       = playerDefaults.speed;
+
+    // Cada no comprado soma o SEU ganho, e nao um valor unico vezes o
+    // nivel: os tres degraus do ramo de movimento sao diferentes.
+    for (int i = 0; i < player.movementLevel && i < SKILL_MAX_NODES; i++)
+        player.speed += movementSpeedPerLevel[i];
+
+    // Vitalidade sobe o teto de vida. A vida ATUAL nao e mexida aqui: quem
+    // enche a barra no inicio da run e o startGame, e no meio da run este
+    // caminho nem roda.
+    player.maxHealthPoints = playerDefaults.maxHealthPoints +
+        player.vitalityLevel * healthPerVitalityLevel;
+
+    player.body.speed  = (float)player.speed;
+}
+
+void resetSaveState() {
+    GAME.gold = 0;
+    player.attackLevel = 0;
+    player.defenseLevel = 0;
+    player.movementLevel = 0;
+    player.goldLevel = 0;
+    player.goldDropLevel = 0;
+    player.goldAmountLevel = 0;
+    player.vitalityLevel = 0;
+    player.arcaneLevel = 0;
+    player.experienceLevel = 0;
+    player.choiceLevel = 0;
+    player.reviveLevel = 0;
+    applySkillLevels();   // devolve os stats para a base
+
+    if (FileExists(saveFilePath))
+        remove(saveFilePath);
+
+    UI.saveResetMessageTimer = 2.5f;
+}
+
+void handleSkillTreeInput() {
+    Vector2 keyboardPan = { 0.0f, 0.0f };
+    if (IsKeyDown(KEY_A))
+        keyboardPan.x += 1.0f;
+    if (IsKeyDown(KEY_D))
+        keyboardPan.x -= 1.0f;
+    if (IsKeyDown(KEY_W))
+        keyboardPan.y += 1.0f;
+    if (IsKeyDown(KEY_S))
+        keyboardPan.y -= 1.0f;
+    UI.skillTreePan = Vector2Add(
+        UI.skillTreePan,
+        Vector2Scale(keyboardPan, 500.0f * GetFrameTime())
+    );
+    clampSkillTreePan();
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), statusTreeBackButton)) {
+        GAME.gameState = MENU;
+        UI.skillTreeDragging = false;
+        UI.skillTreeDidDrag = false;
+    } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        UI.skillTreeDragging = true;
+        UI.skillTreeDidDrag = false;
+        UI.skillTreeDragStart = GetMousePosition();
+        UI.skillTreePanStart = UI.skillTreePan;
+    }
+
+    if (UI.skillTreeDragging && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        Vector2 mousePosition = GetMousePosition();
+        Vector2 dragDistance = Vector2Subtract(mousePosition, UI.skillTreeDragStart);
+        if (Vector2Length(dragDistance) > 5.0f)
+            UI.skillTreeDidDrag = true;
+
+        UI.skillTreePan = Vector2Add(UI.skillTreePanStart, dragDistance);
+        clampSkillTreePan();
+    }
+
+    if (UI.skillTreeDragging && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+        if (!UI.skillTreeDidDrag) {
+            Vector2 mousePosition = GetMousePosition();
+
+            // Marca se saiu compra neste clique, para gravar uma vez so
+            // no fim do laco em vez de uma vez por ramo.
+            bool boughtSomething = false;
+
+            const float nodeRadius = statusNodeRadius * skillTreeZoom;
+
+            for (int b = 0; b < skillBranchCount; b++) {
+                const SkillBranchInfo& branch = skillBranches[b];
+
+                if (!branch.level)
+                    continue;   // ramo de vitrine (armas): nao se compra
+
+                const int nodes = skillBranchNodes(branch);
+                const int next = *branch.level;
+
+                // So o PROXIMO no do ramo e clicavel: os anteriores ja
+                // sao seus e os seguintes ainda estao trancados.
+                if (next >= nodes)
+                    continue;
+
+                const int cost = branch.costs[next];
+
+                if (GAME.gold < cost)
+                    continue;
+
+                if (!CheckCollisionPointCircle(mousePosition,
+                        skillTreeToScreen(skillNodePosition(branch, next)),
+                        nodeRadius))
+                    continue;
+
+                GAME.gold -= cost;
+                (*branch.level)++;
+                boughtSomething = true;
+
+                // Efeito imediato de cada ramo. Os que mexem em stat do
+                // player sao aplicados aqui E pelo applySkillLevels no
+                // inicio da run; os que mudam regra (cartas, revive) sao
+                // lidos direto do nivel quando a regra roda.
+                switch (branch.id) {
+                    case SKILL_ATTACK:
+                        player.attackPower += attackPowerPerLevel;
+                        break;
+
+                    case SKILL_DEFENSE:
+                        player.defense += defensePerLevel;
+                        break;
+
+                    case SKILL_MOVEMENT:
+                        player.speed += movementSpeedPerLevel[next];
+                        player.body.speed = player.speed;   // e o corpo que anda
+                        break;
+
+                    case SKILL_GOLD:
+                        // Os nos se alternam: chance, quantidade, e de
+                        // tres em tres um que melhora as duas.
+                        if (next % 3 == 0 || next % 3 == 2) player.goldDropLevel++;
+                        if (next % 3 == 1 || next % 3 == 2) player.goldAmountLevel++;
+                        break;
+
+                    case SKILL_VITALITY:
+                        player.maxHealthPoints += healthPerVitalityLevel;
+                        player.healthPoints += healthPerVitalityLevel;
+                        break;
+
+                    case SKILL_ARCANE:
+                        player.magicPower += magicPowerPerLevel;
+                        break;
+
+                    case SKILL_EXPERIENCE:
+                    case SKILL_CHOICE:
+                    case SKILL_REVIVE:
+                    case SKILL_WEAPONS:
+                    case SKILL_BRANCH_COUNT:
+                        break;   // sem stat para mexer na hora
+                }
+
+                break;   // um clique compra no maximo um no
+            }
+
+            // Grava na hora da compra. Sem isso o progresso so ia para o
+            // disco no fechamento, e um crash levava junto todo o ouro
+            // gasto. Compra e raro, entao escrever direto nao pesa.
+            if (boughtSomething)
+                saveGame();
+        }
+        UI.skillTreeDragging = false;
+    }
 }

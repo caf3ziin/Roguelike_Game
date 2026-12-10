@@ -63,4 +63,27 @@ void clampSkillTreePan();
 // do runProgression.h, que e onde o applySkillLevels tambem as le.
 void drawSkillTree();
 
+// ---------------- STATS QUE SAEM DOS NIVEIS SALVOS ----------------
+// Os niveis vieram do save la em cima, mas o ganho de cada nivel so existe
+// aqui. Remontar em vez de salvar o valor pronto faz com que mudar o
+// balanceamento reajuste quem ja tinha save.
+//
+// A base sai de um Players recem-criado, e nao de numeros repetidos aqui,
+// para nao sair de sincronia com os valores padrao do struct.
+void applySkillLevels();
+
+// Zera o progresso permanente e apaga o save do disco.
+// Tambem reaplica os stats (para voltarem a base) e acende o aviso na tela.
+void resetSaveState();
+
+// O clique e o scroll na tela da arvore: arrastar, comprar no, voltar.
+//
+// Mora aqui, e nao no main(), porque com a resolucao virtual um retangulo do
+// uiLayout.h serve para DESENHAR e para testar CLIQUE - entao o clique e o
+// desenho de uma tela sao o mesmo assunto, e ficam no mesmo arquivo.
+//
+// Le o estado da tela do UI e o instantaneo do frame do proprio GAME: o teste
+// de frameState fica no main(), que e quem tira o instantaneo.
+void handleSkillTreeInput();
+
 #endif   // SKILL_TREE_H

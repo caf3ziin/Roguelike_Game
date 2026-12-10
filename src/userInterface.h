@@ -107,4 +107,9 @@ void drawHud();
 //             morte solta. As outras duas (volume e tela cheia) moram no UI.
 void drawPauseAndSettings(XpOrbMode xpOrbMode);
 
+// O clique na tela COMO JOGAR: virar pagina e voltar. Fica junto do desenho
+// dela pelo motivo da secao 4 do ARQUITETURA.md - com a resolucao virtual, o
+// mesmo retangulo serve para desenhar e para testar clique.
+void handleInstructionsInput();
+
 #endif   // USER_INTERFACE_H
