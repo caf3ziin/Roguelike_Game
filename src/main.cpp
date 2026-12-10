@@ -46,6 +46,7 @@ using namespace std;
 #include "audio.h"
 #include "drops.h"
 #include "worldDraw.h"
+#include "levelUp.h"
 #include "skillTree.h"
 #include "userInterface.h"
 #include "uiState.h"
@@ -161,42 +162,6 @@ int main() {
     bool quitRequested = false;   // botao SAIR: encerra o loop no fim do frame
 
 
-    // Ganho de cada nivel. Estao nomeados porque as descricoes do tooltip leem
-    // daqui: mudando o balanceamento, o texto muda junto sozinho.
-    const int attackPowerPerLevel = 5;
-    const int defensePerLevel = 5;
-
-    // Ramos novos. Vitalidade e o buraco mais obvio que a arvore tinha: sem
-    // ela a vida base de 100 era o teto de erro do player a run inteira.
-    const int healthPerVitalityLevel = 15;
-    const int magicPowerPerLevel = 5;   // irmao do attackPowerPerLevel
-    const int xpPercentPerLevel = 12;
-    const int revivePercent = 40;
-
-    // Folego depois de levantar. Sem ele a mesma horda que matou o player o
-    // mata de novo no frame seguinte, e a carga some sem ele ver que existiu.
-    const float reviveInvulnerability = 2.0f;
-    // Ganho de velocidade de CADA no do ramo de movimento, em ordem. Virou
-    // tabela porque os nos deixaram de valer todos a mesma coisa: o ultimo e
-    // o salto grande, os dois primeiros sao degraus curtos.
-    // Um ganho por NO, e nao um valor unico vezes o nivel: os degraus sao
-    // diferentes de proposito. Os tres ultimos sao menores que o terceiro
-    // porque o player ja corre muito ali - somando tudo da +3,0 em cima dos
-    // 3,8 de base, e o inimigo mais rapido do jogo (fora pos-vitoria) e 3,7.
-    const float movementSpeedPerLevel[SKILL_MAX_NODES] =
-        { 0.4f, 0.5f, 1.0f, 0.3f, 0.35f, 0.45f };
-
-    const SkillValues skillValues = {
-        .attackPerLevel = attackPowerPerLevel,
-        .magicPerLevel = magicPowerPerLevel,
-        .defensePerLevel = defensePerLevel,
-        .speedPerLevel = movementSpeedPerLevel[0],   // trocado por no no tooltip
-        .goldChancePerLevel = (int)(goldDropChancePerLevel * 100.0f),
-        .goldAmountPerLevel = goldValuePerLevel,
-        .healthPerLevel = healthPerVitalityLevel,
-        .xpPercentPerLevel = xpPercentPerLevel,
-        .revivePercent = revivePercent
-    };
 
     // ---------------- STATS QUE SAEM DOS NIVEIS SALVOS ----------------
     // Os niveis vieram do save la em cima, mas o ganho de cada nivel so existe
@@ -250,73 +215,12 @@ int main() {
         UI.saveResetMessageTimer = 2.5f;
     };
 
-    // ---------------- TELA DE MELHORIA DE NIVEL ----------------
-    // Tres cartas lado a lado, centralizadas nos 1280x720. Os retangulos
-    // moram no UI (uiState.h), porque o desenho e o clique usam os mesmos.
-
-    auto layoutLevelUpCards = [&](int count) {
-        if (count < 1) count = 1;
-        if (count > levelUpMaxCards) count = levelUpMaxCards;
-
-        const float gap = 30.0f;
-        const float usable = GAME.screen.Width - 80.0f;   // margem dos dois lados
-
-        float width = (usable - gap * (count - 1)) / count;
-        if (width > 300.0f)
-            width = 300.0f;   // nao estica alem do tamanho de sempre
-
-        const float total = width * count + gap * (count - 1);
-        const float startX = GAME.screen.Center.x - total / 2.0f;
-
-        for (int i = 0; i < count; i++)
-            UI.levelUpCards[i] = { startX + (width + gap) * i, 200.0f, width, 300.0f };
-    };
 
     layoutLevelUpCards(levelUpBaseCards);
 
 
 
 
-    // Sorteia 3 melhorias DISTINTAS entre as disponiveis e abre a tela. Nao
-    // mexe no worldTimeScale: o congelamento vem do proprio gameState, que e
-    // como a pausa ja funciona.
-
-    auto openLevelUpScreen = [&]() {
-        // Qual nivel esta tela esta pagando. Com dois niveis na fila, a
-        // primeira tela e do nivel mais baixo - usar o run.level direto faria
-        // as duas telas acharem que sao do nivel final.
-        const int screenLevel = GAME.run.level - GAME.run.pendingLevelUps + 1;
-
-        // Quantas cartas esta tela mostra: tres, mais uma por no do ramo
-        // ESCOLHA ja comprado.
-        const int cardCount = levelUpBaseCards + player.choiceLevel;
-
-        GAME.run.choiceCount = cardCount < levelUpMaxCards ? cardCount : levelUpMaxCards;
-        layoutLevelUpCards(GAME.run.choiceCount);
-
-        UI.levelUpIsPower = (powerLevelInterval > 0) &&
-                         (screenLevel % powerLevelInterval == 0);
-
-        if (UI.levelUpIsPower) {
-            // A semente vem do estado da run, entao duas telas seguidas nao
-            // sorteiam a mesma coisa.
-            unsigned int seed = (unsigned int)(
-                GAME.run.level * 7919u + GAME.normalEnemiesKilled * 104729u +
-                (unsigned int)(GAME.run.elapsed * 1000.0f) + 1u);
-
-            if (rollPowerChoices(GAME.powers, GAME.run.choices, cardCount, seed) == 0) {
-                // Slots cheios e tudo no maximo: nao ha poder a oferecer, e a
-                // tela volta a ser de status em vez de abrir vazia.
-                UI.levelUpIsPower = false;
-            }
-        }
-
-        if (!UI.levelUpIsPower)
-            rollUpgradeChoices(GAME.run, player, gen, GAME.run.choiceCount);
-
-        GAME.run.selected = -1;
-        GAME.gameState = LEVEL_UP;
-    };
 
 
 
@@ -932,79 +836,7 @@ int main() {
             }
         }
 
-        // ---------------- ESCOLHA DA MELHORIA ----------------
-        // Dois passos: a carta so MARCA, e o botao de confirmar e quem aplica.
-        // Da para trocar de ideia quantas vezes quiser antes de confirmar.
-        if (frameState == LEVEL_UP && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            const Vector2 cardCursor = GetMousePosition();
-
-            // O quadro de status e desenhado POR CIMA das cartas, entao o
-            // clique nele tem de ser consumido antes - senao escolheria a carta
-            // que estiver embaixo.
-            bool clickUsedByStats = false;
-
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                const Vector2 statsClick = GetMousePosition();
-
-                if (CheckCollisionPointRec(statsClick, levelUpStatsButton)) {
-                    UI.levelUpStatsOpen = !UI.levelUpStatsOpen;
-                    clickUsedByStats = true;
-                } else if (UI.levelUpStatsOpen &&
-                           CheckCollisionPointRec(statsClick, levelUpStatsPanel)) {
-                    clickUsedByStats = true;
-                }
-            }
-
-            for (int slot = 0; slot < GAME.run.choiceCount && !clickUsedByStats; slot++) {
-                if (GAME.run.choices[slot] < 0)
-                    continue;
-
-                if (CheckCollisionPointRec(cardCursor, UI.levelUpCards[slot])) {
-                    GAME.run.selected = slot;
-                    break;
-                }
-            }
-
-            // O botao so vale com uma carta marcada: sem isso, clicar nele
-            // antes de escolher leria levelUpChoices[-1].
-            if (GAME.run.selected >= 0 &&
-                CheckCollisionPointRec(cardCursor, levelUpConfirmButton)) {
-                const int chosenCard = GAME.run.choices[GAME.run.selected];
-
-                UI.levelUpStatsOpen = false;   // nao carrega aberto para a proxima tela
-
-                if (UI.levelUpIsPower) {
-                    applyPower(chosenCard, GAME.powers);
-                } else {
-                    applyUpgrade(chosenCard, player, GAME.run);
-
-                    // CURATIVO e cura pontual, entao acende o brilho igual ao
-                    // orbe. O applyUpgrade e quem soma a vida (ele respeita o
-                    // teto), e aqui so liga o efeito - chamar o healPlayer
-                    // curaria de novo.
-                    if (chosenCard == UP_HEAL) {
-                        player.healEffectPlaying = true;
-                        player.healEffectFrame = 0;
-                        player.healEffectTimer = 0.0f;
-                    }
-                }
-
-                // O applyUpgrade mexe no stats.speed; quem anda e o corpo,
-                // que e do Players e nao da progressao. Sincroniza aqui.
-                player.body.speed = (float)player.speed;
-
-                GAME.run.pendingLevelUps--;
-
-                // Dois niveis de uma vez: sorteia a proxima tela em vez de
-                // devolver o player ao jogo com uma escolha ainda na fila.
-                if (GAME.run.pendingLevelUps > 0) {
-                    openLevelUpScreen();
-                } else {
-                    GAME.run.selected = -1;
-                    GAME.gameState = PLAYING;
-                }
-            }
-        }
+        handleLevelUpChoice(frameState);
 
         camera.target = player.body.position;
 
@@ -1269,7 +1101,7 @@ int main() {
             } else if (GAME.gameState == INSTRUCTIONS) {
                 drawInstructionsScreen();
             } else if (GAME.gameState == STATUS_TREE) {
-                drawSkillTree(skillValues, movementSpeedPerLevel);
+                drawSkillTree();
             } else if (GAME.gameState == MAP) {
                 drawMapScreen();
             } else {

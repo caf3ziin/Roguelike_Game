@@ -59,17 +59,8 @@ void clampSkillTreePan();
 // Desenha a tela da arvore: o fundo, as linhas dos ramos, os nos com os
 // icones, o ouro, e o tooltip do no sob o cursor.
 //
-// skillValues - quanto cada nivel da de ganho, para o tooltip dizer o numero
-//               em vez de uma descricao vaga. Vem por parametro porque as
-//               constantes que o formam ainda sao locais do main(), onde o
-//               applySkillLevels tambem as le. Quando elas forem para o
-//               runProgression.h, que e o lugar delas, este parametro some.
-//
-// movementSpeedPerLevel - a tabela de ganho de velocidade no a no. Vem a parte
-//               do skillValues porque os nos do ramo de MOVIMENTO deixaram de
-//               valer todos a mesma coisa, entao o tooltip precisa do valor do
-//               no sob o cursor, e nao de um numero so. Some junto com o
-//               parametro de cima, pelo mesmo motivo.
-void drawSkillTree(const SkillValues& skillValues, const float* movementSpeedPerLevel);
+// Sem parametro: os numeros que o tooltip mostra vem das constantes de ganho
+// do runProgression.h, que e onde o applySkillLevels tambem as le.
+void drawSkillTree();
 
 #endif   // SKILL_TREE_H

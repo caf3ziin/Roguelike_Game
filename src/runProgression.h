@@ -16,8 +16,45 @@
 // ============================================================================
 
 #include "raylib.h"
+#include "skillTreeDescriptions.h"   // SKILL_MAX_NODES
 #include <random>
 #include <vector>
+
+// ---------------------------------------------------------------------------
+// GANHO DE CADA NO DA ARVORE
+// ---------------------------------------------------------------------------
+// Vieram do main.cpp, onde eram locais. O lugar deles e aqui: sao numeros de
+// BALANCEAMENTO, que e exatamente o assunto deste arquivo.
+//
+// Sao lidos por dois lados que tem que concordar: o applySkillLevels, que
+// aplica o ganho no player, e os tooltips da arvore, que dizem ao jogador
+// quanto cada no vale. Enquanto moravam no main() o desenho da arvore
+// precisava recebe-los por parametro para poder falar o numero certo.
+
+// Ganho de cada nivel. Estao nomeados porque as descricoes do tooltip leem
+// daqui: mudando o balanceamento, o texto muda junto sozinho.
+inline constexpr int attackPowerPerLevel = 5;
+inline constexpr int defensePerLevel = 5;
+
+// Ramos novos. Vitalidade e o buraco mais obvio que a arvore tinha: sem
+// ela a vida base de 100 era o teto de erro do player a run inteira.
+inline constexpr int healthPerVitalityLevel = 15;
+inline constexpr int magicPowerPerLevel = 5;   // irmao do attackPowerPerLevel
+inline constexpr int xpPercentPerLevel = 12;
+inline constexpr int revivePercent = 40;
+
+// Folego depois de levantar. Sem ele a mesma horda que matou o player o
+// mata de novo no frame seguinte, e a carga some sem ele ver que existiu.
+inline constexpr float reviveInvulnerability = 2.0f;
+// Ganho de velocidade de CADA no do ramo de movimento, em ordem. Virou
+// tabela porque os nos deixaram de valer todos a mesma coisa: o ultimo e
+// o salto grande, os dois primeiros sao degraus curtos.
+// Um ganho por NO, e nao um valor unico vezes o nivel: os degraus sao
+// diferentes de proposito. Os tres ultimos sao menores que o terceiro
+// porque o player ja corre muito ali - somando tudo da +3,0 em cima dos
+// 3,8 de base, e o inimigo mais rapido do jogo (fora pos-vitoria) e 3,7.
+inline constexpr float movementSpeedPerLevel[SKILL_MAX_NODES] =
+    { 0.4f, 0.5f, 1.0f, 0.3f, 0.35f, 0.45f };
 
 // Tipos de inimigo. Mora aqui porque a tabela de xp e indexada por eles, e
 // tanto o main quanto esta progressao precisam do enum.

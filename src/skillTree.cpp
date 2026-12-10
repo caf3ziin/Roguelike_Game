@@ -9,6 +9,7 @@
 #include "runProgression.h"
 #include "skillTreeDescriptions.h"
 #include "economy.h"
+#include "tuning.h"
 
 using namespace std;
 
@@ -85,7 +86,22 @@ void clampSkillTreePan() {
     UI.skillTreePan.y = Clamp(UI.skillTreePan.y, minPanY, maxPanY);
 }
 
-void drawSkillTree(const SkillValues& skillValues, const float* movementSpeedPerLevel) {
+// Quanto cada nivel da de ganho, para o tooltip dizer o numero em vez de uma
+// descricao vaga. Montado a partir das constantes do runProgression.h, que e
+// de onde o applySkillLevels tambem le - as duas pontas nao tem como divergir.
+static const SkillValues skillValues = {
+    .attackPerLevel = attackPowerPerLevel,
+    .magicPerLevel = magicPowerPerLevel,
+    .defensePerLevel = defensePerLevel,
+    .speedPerLevel = movementSpeedPerLevel[0],   // trocado por no no tooltip
+    .goldChancePerLevel = (int)(goldDropChancePerLevel * 100.0f),
+    .goldAmountPerLevel = goldValuePerLevel,
+    .healthPerLevel = healthPerVitalityLevel,
+    .xpPercentPerLevel = xpPercentPerLevel,
+    .revivePercent = revivePercent
+};
+
+void drawSkillTree() {
     Vector2 treeTopLeft = skillTreeToScreen({ 0.0f, 0.0f });
     DrawTexturePro(
         uiTextures.skillTreeBackground,
