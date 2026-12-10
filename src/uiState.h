@@ -30,6 +30,20 @@
 #include "uiLayout.h"   // levelUpMaxCards
 
 struct UiState {
+    // ---- DUAS DAS TRES CONFIGURACOES ----
+    // Volume da musica, em PORCENTAGEM (0 a 100), que e como a tela mostra e
+    // como o settings.txt guarda. O audio.cpp recebe o numero e converte.
+    // 15 e o padrao de quem nunca abriu as configuracoes.
+    int musicVolume = 15;
+
+    // Tela cheia ligada?
+    bool fullscreenEnabled = false;
+
+    // A TERCEIRA configuracao, o xpOrbMode, NAO esta aqui de proposito: ela
+    // muda quantos orbes de xp cada morte solta, ou seja, mexe no jogo. Este
+    // struct so tem coisa que nao mexe (ver o cabecalho). Ela continua local
+    // do main(), que a entrega por parametro a quem precisa.
+
     // Pagina aberta na tela COMO JOGAR.
     int instructionPage = 0;
 

@@ -8,6 +8,7 @@
 #include "sprites.h"
 #include "worldCollision.h"
 #include "runProgression.h"
+#include "economy.h"
 #include "instructionsContent.h"
 #include "tuning.h"
 
@@ -1069,5 +1070,316 @@ void drawLevelUpScreen() {
         DrawText(queued,
             (int)GAME.screen.Center.x - MeasureText(queued, 20) / 2,
             610, 20, Fade(SKYBLUE, 0.8f));
+    }
+}
+
+void drawHud() {
+    const int healthBarX = 10;
+    const int healthBarY = 10;
+    const int healthBarWidth = 220;
+    const int healthBarHeight = 28;
+    const float healthRatio = player.maxHealthPoints > 0
+        ? Clamp((float)player.healthPoints / player.maxHealthPoints, 0.0f, 1.0f)
+        : 0.0f;
+    const int filledHealthWidth =
+        (int)((healthBarWidth - 4) * healthRatio);
+
+    DrawRectangle(healthBarX - 2, healthBarY - 2,
+        healthBarWidth + 4, healthBarHeight + 4, Fade(BLACK, 0.7f));
+    DrawRectangle(healthBarX, healthBarY,
+        healthBarWidth, healthBarHeight, Fade(MAROON, 0.65f));
+    if (filledHealthWidth > 0) {
+        DrawRectangle(healthBarX + 2, healthBarY + 2,
+            filledHealthWidth, healthBarHeight - 4, RED);
+        DrawRectangle(healthBarX + 2, healthBarY + 2,
+            filledHealthWidth, 5, Fade(WHITE, 0.25f));
+    }
+    const Rectangle healthBarArea = {
+        (float)healthBarX, (float)healthBarY,
+        (float)healthBarWidth, (float)healthBarHeight
+    };
+
+    const bool healthBarHovered =
+        GAME.gameState == PLAYING &&
+        CheckCollisionPointRec(GetMousePosition(), healthBarArea);
+
+    // A borda acende no hover, para o quadrinho nao parecer que saiu
+    // do nada: da para ver que e a barra respondendo ao mouse.
+    DrawRectangleLinesEx(
+        healthBarArea,
+        healthBarHovered ? 3.0f : 2.0f,
+        healthBarHovered ? GOLD : WHITE
+    );
+
+    DrawTexturePro(
+        uiTextures.skullIcon,
+        (Rectangle){ 0.0f, 0.0f, (float)uiTextures.skullIcon.width, (float)uiTextures.skullIcon.height },
+        (Rectangle){ (float)GAME.screen.Width -38.0f, 14.0f, 28.0f, 28.0f },
+        (Vector2){ 0, 0 },
+        0.0f,
+        WHITE
+    );
+    DrawText(TextFormat("%d", GAME.normalEnemiesKilled), GAME.screen.Width - 65, 20, 24, WHITE);
+
+    DrawTexturePro(
+        effectsSprites.coin,
+        (Rectangle){ 2.0f, 0.0f, 13.0f, 13.0f },
+        (Rectangle){ 12.0f, 49.0f, 28.0f, 28.0f },
+        (Vector2){ 0, 0 },
+        0.0f,
+        WHITE
+    );
+    // Ouro: o total da run e, logo abaixo, o que sobraria se ela
+    // acabasse agora. Sem esse segundo numero a rampa nao cria
+    // tensao nenhuma - cria a impressao de bug na primeira vez que
+    // o player perde metade sem entender por que.
+    DrawText(TextFormat("%d", GAME.bankedGold + GAME.runGold),
+        48, 53, 22, GOLD);
+
+    const float keepRatio = currentGoldKeepRatio();
+    const int wouldKeep =
+        GAME.bankedGold + (int)(GAME.runGold * keepRatio);
+
+    // Tres estados, e o do meio e o importante: quando a rampa bate
+    // no teto ela PARA de subir, e sem uma palavra explicando isso
+    // o player ve o numero travar e acha que e bug. A linha diz de
+    // onde vem o resto.
+    //
+    // A margem no comparativo e porque o passo da rampa nao fecha
+    // exato em binario: 0,50 + 0,004*100 pode cair um fio abaixo
+    // de 0,90.
+    const char* keepText;
+
+    if (keepRatio >= 1.0f)
+        keepText = TextFormat("%d garantido", wouldKeep);
+    else if (keepRatio >= runGoldBossKeep - 0.0005f)
+        keepText = TextFormat("%d se morrer agora (%d%%) - matar o chefe garante o resto",
+                              wouldKeep, (int)(keepRatio * 100.0f));
+    else
+        keepText = TextFormat("%d se morrer agora (%d%%)",
+                              wouldKeep, (int)(keepRatio * 100.0f));
+
+    DrawText(keepText, 14, 80, 14,
+        keepRatio >= 1.0f ? Fade(GOLD, 0.8f) : Fade(WHITE, 0.55f));
+
+    // ---- QUADRINHO DA BARRA DE VIDA ----
+    // Mesmo desenho dos nos da arvore de status: caixa preta, borda
+    // branca, saindo de baixo do cursor. A barra mostra a PROPORCAO
+    // de vida; o numero exato so da para saber aqui.
+    //
+    // Desenhado depois do resto do HUD para ficar por cima dele, e
+    // so em PLAYING: na pausa ele apareceria por baixo do menu.
+    if (healthBarHovered) {
+        const Vector2 cursor = GetMousePosition();
+
+        const char* healthTitle = "VIDA";
+        const char* healthValue = TextFormat("%d / %d",
+            player.healthPoints, player.maxHealthPoints);
+
+        const int titleSize = 16;
+        const int valueSize = 22;
+        const int padding = 10;
+        const int lineGap = 6;
+
+        int boxWidth = MeasureText(healthTitle, titleSize);
+        if (MeasureText(healthValue, valueSize) > boxWidth)
+            boxWidth = MeasureText(healthValue, valueSize);
+        boxWidth += padding * 2;
+
+        const int boxHeight =
+            padding * 2 + titleSize + valueSize + lineGap;
+
+        // Sai de baixo do cursor e vira para dentro da tela quando
+        // nao cabe - a barra fica no canto, entao sem isto o
+        // quadrinho sairia pela borda.
+        float boxX = cursor.x + 18.0f;
+        float boxY = cursor.y + 18.0f;
+
+        if (boxX + boxWidth > GAME.screen.Width)
+            boxX = cursor.x - 18.0f - boxWidth;
+        if (boxY + boxHeight > GAME.screen.Height)
+            boxY = cursor.y - 18.0f - boxHeight;
+
+        DrawRectangle((int)boxX, (int)boxY, boxWidth, boxHeight,
+            Fade(BLACK, 0.9f));
+        DrawRectangleLines((int)boxX, (int)boxY, boxWidth, boxHeight,
+            WHITE);
+
+        DrawText(healthTitle, (int)boxX + padding,
+            (int)boxY + padding, titleSize, Fade(WHITE, 0.6f));
+        DrawText(healthValue, (int)boxX + padding,
+            (int)boxY + padding + titleSize + lineGap, valueSize, WHITE);
+    }
+
+    // ---- NIVEL E BARRA DE XP ----
+    // Atravessa a base da tela de ponta a ponta. O nivel fica na
+    // ponta esquerda e o quanto falta na direita, com a barra
+    // ocupando o vao entre os dois.
+    {
+        const int xpNeeded = xpToNextLevel(GAME.run.level);
+        const float xpProgress = xpNeeded > 0
+            ? Clamp((float)GAME.run.xp / (float)xpNeeded, 0.0f, 1.0f)
+            : 0.0f;
+
+        const char* levelLabel = TextFormat("NV %d", GAME.run.level);
+        const char* xpLabel = TextFormat("%d/%d", GAME.run.xp, xpNeeded);
+        const int xpLabelSize = 16;
+
+        const float xpBarHeight = 8.0f;
+        const float xpBarMargin = 16.0f;   // respiro das bordas da tela
+        const float xpBarBottom = 14.0f;   // altura da barra acima da borda
+
+        // O vao da barra comeca depois do texto da esquerda e
+        // termina antes do da direita, entao nenhum dos dois e
+        // coberto por mais largo que o numero fique.
+        const float xpBarLeft = xpBarMargin +
+            MeasureText(levelLabel, xpLabelSize) + 12.0f;
+        const float xpBarRight = GAME.screen.Width - xpBarMargin -
+            MeasureText(xpLabel, xpLabelSize) - 12.0f;
+
+        const Rectangle xpBar = {
+            xpBarLeft,
+            GAME.screen.Height - xpBarBottom - xpBarHeight,
+            xpBarRight - xpBarLeft,
+            xpBarHeight
+        };
+
+        const int xpTextY = (int)(xpBar.y + xpBar.height / 2.0f) - xpLabelSize / 2;
+
+        DrawText(levelLabel, (int)xpBarMargin, xpTextY, xpLabelSize, SKYBLUE);
+        DrawText(xpLabel,
+            GAME.screen.Width - (int)xpBarMargin - MeasureText(xpLabel, xpLabelSize),
+            xpTextY, xpLabelSize, Fade(WHITE, 0.7f));
+
+        DrawRectangleRec(xpBar, Fade(BLACK, 0.55f));
+        DrawRectangle((int)xpBar.x, (int)xpBar.y,
+            (int)(xpBar.width * xpProgress), (int)xpBar.height, SKYBLUE);
+        DrawRectangleLinesEx(xpBar, 1.0f, Fade(WHITE, 0.35f));
+    }
+
+    if (GAME.debugModeON) {
+        if (GAME.gameState == PLAYING)
+            DrawLineV(Vector2Add(GAME.screen.Center, player.projectileOffset),
+                      GetMousePosition(), RED);
+        // A seed vai no canto INFERIOR direito. Em cima ela caia
+        // por cima do ouro e da contagem de mortes, que ja moram
+        // no canto superior direito.
+        //
+        // Alinhada pela largura MEDIDA e nao por um recuo fixo: a
+        // seed e %u e pode chegar a dez digitos, e com recuo fixo
+        // a maior delas sairia pela borda da tela.
+        //
+        // Um TextFormat so, guardado e usado em seguida - isso
+        // cabe nos quatro buffers rotativos sem risco nenhum.
+        const char* seedText = TextFormat("seed: %u", GAME.seed);
+        DrawText(seedText,
+                 GAME.screen.Width - MeasureText(seedText, 20) - 10,
+                 GAME.screen.Height - 60, 20, WHITE);
+    }
+}
+
+void drawPauseAndSettings(XpOrbMode xpOrbMode) {
+    DrawRectangle(0, 0, GAME.screen.Width, GAME.screen.Height, Fade(BLACK, 0.6f));
+
+    if (GAME.gameState == PAUSED) {
+        DrawRectangleRec(pauseWindow, DARKGRAY);
+        DrawRectangleLinesEx(pauseWindow, 3.0f, WHITE);
+        DrawText("PAUSADO", 555, 185, 36, WHITE);
+
+        // Quadro de status ao LADO da janela da pausa, nao dentro:
+        // os botoes continuam exatamente onde o player ja sabe que
+        // eles estao.
+        drawRunStatsPanel(pauseStatsPanel);
+
+        const Rectangle pauseButtons[] = {
+            resumeButton, restartButton, menuButton, settingsButton
+        };
+        const char* pauseLabels[] = {
+            "VOLTAR AO JOGO", "REINICIAR", "VOLTAR AO MENU", "CONFIGURACOES"
+        };
+        const Vector2 mousePosition = GetMousePosition();
+
+        for (int i = 0; i < 4; i++) {
+            bool hovered = CheckCollisionPointRec(mousePosition, pauseButtons[i]);
+            DrawRectangleRec(pauseButtons[i], hovered ? BLUE : DARKBLUE);
+            DrawRectangleLinesEx(pauseButtons[i], 2.0f, WHITE);
+            DrawText(pauseLabels[i],
+                (int)(pauseButtons[i].x + pauseButtons[i].width / 2.0f) -
+                    MeasureText(pauseLabels[i], 20) / 2,
+                (int)pauseButtons[i].y + 17, 20, WHITE);
+        }
+    } else {
+        DrawRectangleRec(pauseWindow, DARKGRAY);
+        DrawRectangleLinesEx(pauseWindow, 3.0f, WHITE);
+        DrawText("CONFIGURACOES", 500, 205, 32, WHITE);
+        DrawText("VOLUME DA MUSICA", 515, 275, 22, WHITE);
+        const char* volumeText = TextFormat("%d%%", UI.musicVolume);
+        DrawText(volumeText,
+            (int)(musicSlider.x + musicSlider.width / 2.0f) -
+                MeasureText(volumeText, 22) / 2,
+            365, 22, WHITE);
+
+        DrawRectangleRec(musicSlider, LIGHTGRAY);
+        float sliderProgress = UI.musicVolume / 100.0f;
+        float sliderPosition = musicSlider.x + musicSlider.width * sliderProgress;
+        DrawCircle((int)sliderPosition, (int)(musicSlider.y + musicSlider.height / 2.0f),
+            14, GOLD);
+        DrawCircleLines((int)sliderPosition, (int)(musicSlider.y + musicSlider.height / 2.0f),
+            14, WHITE);
+        // ---- caixa de tela cheia ----
+        const Vector2 settingsCursor = GetMousePosition();
+        bool fullscreenHovered =
+            CheckCollisionPointRec(settingsCursor, fullscreenHitArea);
+
+        DrawRectangleRec(fullscreenBox, fullscreenHovered ? GRAY : DARKGRAY);
+        DrawRectangleLinesEx(fullscreenBox, 2.0f, WHITE);
+
+        // o "tique" e um V desenhado com duas linhas
+        if (UI.fullscreenEnabled) {
+            DrawLineEx(
+                (Vector2){ fullscreenBox.x + 5.0f, fullscreenBox.y + 13.0f },
+                (Vector2){ fullscreenBox.x + 11.0f, fullscreenBox.y + 19.0f },
+                3.0f, GREEN);
+            DrawLineEx(
+                (Vector2){ fullscreenBox.x + 11.0f, fullscreenBox.y + 19.0f },
+                (Vector2){ fullscreenBox.x + 21.0f, fullscreenBox.y + 7.0f },
+                3.0f, GREEN);
+        }
+
+        DrawText("TELA CHEIA",
+            (int)fullscreenBox.x + 40, (int)fullscreenBox.y + 4, 22, WHITE);
+
+        // ---- caixa de orbes de xp ----
+        bool xpOrbModeHovered =
+            CheckCollisionPointRec(settingsCursor, xpOrbModeHitArea);
+
+        DrawRectangleRec(xpOrbModeBox, xpOrbModeHovered ? GRAY : DARKGRAY);
+        DrawRectangleLinesEx(xpOrbModeBox, 2.0f, WHITE);
+
+        if (xpOrbMode == XP_ORBS_MANY) {
+            DrawLineEx(
+                (Vector2){ xpOrbModeBox.x + 5.0f, xpOrbModeBox.y + 13.0f },
+                (Vector2){ xpOrbModeBox.x + 11.0f, xpOrbModeBox.y + 19.0f },
+                3.0f, GREEN);
+            DrawLineEx(
+                (Vector2){ xpOrbModeBox.x + 11.0f, xpOrbModeBox.y + 19.0f },
+                (Vector2){ xpOrbModeBox.x + 21.0f, xpOrbModeBox.y + 7.0f },
+                3.0f, GREEN);
+        }
+
+        DrawText("ORBES DE XP DIVIDIDOS",
+            (int)xpOrbModeBox.x + 40, (int)xpOrbModeBox.y + 4, 22, WHITE);
+        DrawText("desmarque se o fps cair com muito inimigo",
+            (int)xpOrbModeBox.x, (int)xpOrbModeBox.y + 32, 14, Fade(WHITE, 0.55f));
+
+        const Vector2 mousePosition = GetMousePosition();
+        bool hovered = CheckCollisionPointRec(mousePosition, settingsBackButton);
+        DrawRectangleRec(settingsBackButton, hovered ? BLUE : DARKBLUE);
+        DrawRectangleLinesEx(settingsBackButton, 2.0f, WHITE);
+        DrawText("VOLTAR", 600, 517, 20, WHITE);
+        DrawText(
+            UI.settingsReturnState == MENU ? "ESC: voltar para o menu"
+                                        : "ESC: voltar para a pausa",
+            520, 590, 18, LIGHTGRAY);
     }
 }

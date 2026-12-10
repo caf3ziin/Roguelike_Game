@@ -90,4 +90,21 @@ void drawRunStatsPanel(Rectangle area);
 // main(); aqui so se desenha o que ja foi decidido.
 void drawLevelUpScreen();
 
+// O HUD: barra de vida, ouro, contagem de mortes, nivel e barra de xp, os
+// relogios dos poderes, e no modo debug a seed e a linha de mira.
+//
+// Aparece em PLAYING, PAUSED e PLAYER_DYING - continua na tela na pausa e
+// durante a morte, porque sumir no momento em que o jogador mais quer olhar os
+// numeros seria o contrario do que ele serve.
+void drawHud();
+
+// A PAUSA e as CONFIGURACOES, que dividem o mesmo bloco porque a segunda abre
+// por cima da primeira.
+//
+// xpOrbMode - a configuracao de orbes de xp, que a tela mostra e o clique
+//             altera. Vem por parametro, e nao do UI, porque e a unica das
+//             tres configuracoes que mexe no jogo: ela muda quantos orbes cada
+//             morte solta. As outras duas (volume e tela cheia) moram no UI.
+void drawPauseAndSettings(XpOrbMode xpOrbMode);
+
 #endif   // USER_INTERFACE_H

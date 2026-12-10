@@ -185,6 +185,8 @@ void DrawText(const char* t, int x, int y, int s, Color c) { (void)t;(void)x;(vo
 void DrawTexturePro(Texture2D t, Rectangle s, Rectangle d, Vector2 o, float r, Color c) { (void)t;(void)s;(void)d;(void)o;(void)r;(void)c; }
 void DrawRectangleRec(Rectangle r, Color c) { (void)r;(void)c; }
 void DrawRectangle(int x, int y, int w, int h, Color c) { (void)x;(void)y;(void)w;(void)h;(void)c; }
+void DrawLineV(Vector2 a, Vector2 b, Color c) { (void)a;(void)b;(void)c; }
+void DrawCircle(int x, int y, float r, Color c) { (void)x;(void)y;(void)r;(void)c; }
 void DrawRectangleLines(int x, int y, int w, int h, Color c) { (void)x;(void)y;(void)w;(void)h;(void)c; }
 void DrawRectangleLinesEx(Rectangle r, float t, Color c) { (void)r;(void)t;(void)c; }
 void DrawCircleV(Vector2 center, float radius, Color c) { (void)center;(void)radius;(void)c; }
