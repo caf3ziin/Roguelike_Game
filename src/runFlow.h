@@ -27,4 +27,44 @@
 // niveis ja comprados.
 void startGame();
 
+// ---------------------------------------------------------------------------
+// A MORTE DO PLAYER
+// ---------------------------------------------------------------------------
+// Um frame do fim da run pelo lado ruim: a vida zerada, a segunda chance, a
+// animacao de morte e a passagem para o GAME_OVER.
+//
+// A SEGUNDA CHANCE VEM PRIMEIRO. Ela gasta uma carga do ramo da arvore e
+// levanta o player no lugar, com um respiro de invulnerabilidade; a carga e
+// por RUN e recarrega no startGame, nao aqui. So quando nao sobra carga e que
+// a morte acontece de verdade.
+//
+// A ORDEM NO FRAME IMPORTA: isto roda DEPOIS dos inimigos, porque e la que o
+// dano deste frame foi aplicado. Chamado antes, o player morreria sempre um
+// frame atrasado - e o golpe que o matou apareceria na tela antes de a vida
+// chegar a zero.
+//
+// Nao mora no playerUpdate.cpp de proposito: aquele modulo e o player VIVO
+// (movimento, dash, regeneracao, animacao de andar). Aqui o assunto nao e o
+// player, e o fim da run.
+void updatePlayerDeath();
+
+// ---------------------------------------------------------------------------
+// AS DUAS VITORIAS
+// ---------------------------------------------------------------------------
+// Os dois gatilhos de ganhar: um chefe caido, que abre a tela de chefe, e o
+// terceiro, que abre a de vitoria.
+//
+// OS DOIS DEPOSITAM O OURO no instante em que a tela abre, e nao quando o
+// jogador escolhe. E o que faz do CONTINUAR uma escolha de verdade: dali em
+// diante o que foi conquistado esta garantido, e seguir arrisca so o que vier
+// depois. Depositar no clique faria de continuar duas vezes uma aposta do
+// total, e ninguem apertaria.
+//
+// TEM QUE SER CHAMADA DEPOIS DO updateEnemyLifecycle(), no mesmo frame: e
+// aquela funcao que incrementa o bossesKilled e liga o bossScreenPending,
+// quando o chefe sai do vetor. Por isso esta funcao e separada da
+// updatePlayerDeath() em vez de as duas virem juntas - entre elas, no main(),
+// roda o fim de vida dos inimigos.
+void checkRunVictory();
+
 #endif   // RUN_FLOW_H

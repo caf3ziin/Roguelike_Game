@@ -12,6 +12,8 @@
 #include "tuning.h"
 #include "debug.h"
 #include "uiState.h"
+#include "economy.h"     // cashOutRun e bankRunGold: o fim da run credita ouro
+#include "raymath.h"     // Clamp, na rampa da camera lenta
 
 #include <ctime>
 
@@ -131,4 +133,103 @@ void startGame() {
 
     audioPlayGameMusic();
     GAME.gameState = PLAYING;
+}
+// ---------------------------------------------------------------------------
+// A MORTE DO PLAYER
+// ---------------------------------------------------------------------------
+// Ver o runFlow.h: a segunda chance vem antes da morte, e isto roda depois
+// dos inimigos porque e la que o dano do frame foi aplicado.
+void updatePlayerDeath() {
+    // Dispara no frame em que a vida zera: tira o controle do player, comeca
+    // a animacao de morte e liga a camera lenta.
+    if (GAME.gameState == PLAYING && player.healthPoints <= 0) {
+        // ---- SEGUNDA CHANCE ----
+        // Gasta uma carga e levanta o player no lugar, em vez de ir para a
+        // morte. A carga vem do ramo da arvore e e por RUN: recarrega no
+        // startGame, nao aqui.
+        if (GAME.revivesLeft > 0) {
+            GAME.revivesLeft--;
+
+            player.healthPoints =
+                (player.maxHealthPoints * revivePercent) / 100;
+
+            if (player.healthPoints < 1)
+                player.healthPoints = 1;
+
+            // Um respiro de invulnerabilidade, senao a mesma horda que
+            // matou o player o mata de novo no frame seguinte e a carga
+            // some sem ele perceber que existiu.
+            player.invulnerableTimer = reviveInvulnerability;
+            player.hitFlashTimer = reviveInvulnerability;
+
+            player.healEffectPlaying = true;
+            player.healEffectFrame = 0;
+            player.healEffectTimer = 0.0f;
+        } else {
+            player.healthPoints = 0;           // evita vida negativa no HUD
+            GAME.gameState = PLAYER_DYING;
+            setPlayerAnimation(PLAYER_DEAD);   // zera currentFrame e frameTimer
+            player.deathTimer = 0.0f;
+            player.deathHoldTimer = 0.0f;
+            UI.gameOverFadeTimer = 0.0f;
+        }
+    }
+
+    if (GAME.gameState == PLAYER_DYING) {
+        // A animacao do player roda em TEMPO REAL: se entrasse na camera lenta
+        // ela congelaria no meio junto com o mundo.
+        const float realDeltaTime = GetFrameTime();
+
+        // mundo desacelerando de slowMotionStart ate parar de vez
+        player.deathTimer += realDeltaTime;
+        GAME.worldTimeScale = slowMotionStart *
+            (1.0f - Clamp(player.deathTimer / slowMotionDuration, 0.0f, 1.0f));
+
+        if (player.currentFrame < getPlayerFrameCount() - 1) {
+            player.frameTimer += realDeltaTime;
+
+            if (player.frameTimer >= playerDeathFrameDuration) {
+                player.frameTimer = 0.0f;
+                player.currentFrame++;
+            }
+        } else {
+            // travado no ultimo frame: conta o tempo de leitura antes do menu
+            player.deathHoldTimer += realDeltaTime;
+
+            if (player.deathHoldTimer >= gameOverDelay) {
+                GAME.gameState = GAME_OVER;
+                cashOutRun();   // morreu: leva o depositado + a fatia da rampa
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AS DUAS VITORIAS
+// ---------------------------------------------------------------------------
+// Ver o runFlow.h: os dois gatilhos depositam o ouro ao abrir a tela, e nao
+// no clique, e isto roda depois do updateEnemyLifecycle().
+void checkRunVictory() {
+    // Os tres minotauros mortos fecham a run. So dispara uma vez por
+    // volta: o victoryLaps sobe junto, e quem continuar nao cai aqui de
+    // novo no frame seguinte.
+    if (GAME.bossScreenPending && GAME.gameState == PLAYING) {
+        GAME.bossScreenPending = false;
+
+        // Matar chefe GUARDA o ouro: dali em diante aquele trecho esta
+        // garantido, e continuar passa a arriscar so o que vier depois.
+        // Sem isso, continuar seria arriscar ouro ja conquistado, e
+        // ninguem apertaria CONTINUAR duas vezes.
+        bankRunGold();
+        GAME.gameState = BOSS_DEFEATED;
+    }
+
+    if (GAME.bossesKilled >= 3 && GAME.gameState == PLAYING &&
+        GAME.victoryLaps == 0) {
+        GAME.gameState = VICTORY;
+
+        // Vencer deposita: o terceiro chefe caiu, e o que estava em
+        // risco passa a estar garantido mesmo se o player continuar.
+        bankRunGold();
+    }
 }

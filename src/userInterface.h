@@ -143,4 +143,21 @@ void handleDifficultyInput(XpOrbMode& xpOrbMode);
 //              a tela. Ver a secao 3 do ARQUITETURA.md.
 void handlePauseAndSettingsInput(GameState frameState, XpOrbMode& xpOrbMode);
 
+// ---- O CLIQUE DAS TRES TELAS DE FIM DE RUN ----
+// Game over, chefe derrotado e vitoria. Os tres botoes de voltar ao menu
+// passam pelo cashOutRun(); os dois de CONTINUAR nao mexem em ouro nenhum,
+// porque o deposito ja aconteceu no checkRunVictory(), no instante em que a
+// tela abriu.
+//
+// Cada uma congela o mundo por baixo de si (worldTimeScale em zero) e o
+// devolve na saida. Sem isso o mundo seguiria rodando atras do menu, e a
+// horda que matou o player continuaria andando sobre o corpo dele.
+//
+// NAO RECEBE O frameState, ao contrario das outras telas: os tres estados sao
+// exclusivos entre si e nenhum deles leva a outro dos tres. O game over vai
+// para o MENU, as outras duas para PLAYING ou MENU. Nao existe o clique que
+// atravessa duas destas telas no mesmo frame, que e o problema que o
+// instantaneo resolve nas outras.
+void handleEndOfRunInput();
+
 #endif   // USER_INTERFACE_H

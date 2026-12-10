@@ -435,123 +435,11 @@ int main() {
             }
         }
 
-        // ---------------- MORTE DO PLAYER E GAME OVER ----------------
-        // Dispara no frame em que a vida zera: tira o controle do player, comeca
-        // a animacao de morte e liga a camera lenta.
-        if (GAME.gameState == PLAYING && player.healthPoints <= 0) {
-            // ---- SEGUNDA CHANCE ----
-            // Gasta uma carga e levanta o player no lugar, em vez de ir para a
-            // morte. A carga vem do ramo da arvore e e por RUN: recarrega no
-            // startGame, nao aqui.
-            if (GAME.revivesLeft > 0) {
-                GAME.revivesLeft--;
-
-                player.healthPoints =
-                    (player.maxHealthPoints * revivePercent) / 100;
-
-                if (player.healthPoints < 1)
-                    player.healthPoints = 1;
-
-                // Um respiro de invulnerabilidade, senao a mesma horda que
-                // matou o player o mata de novo no frame seguinte e a carga
-                // some sem ele perceber que existiu.
-                player.invulnerableTimer = reviveInvulnerability;
-                player.hitFlashTimer = reviveInvulnerability;
-
-                player.healEffectPlaying = true;
-                player.healEffectFrame = 0;
-                player.healEffectTimer = 0.0f;
-            } else {
-
-            player.healthPoints = 0;           // evita vida negativa no HUD
-            GAME.gameState = PLAYER_DYING;
-            setPlayerAnimation(PLAYER_DEAD);   // zera currentFrame e frameTimer
-            player.deathTimer = 0.0f;
-            player.deathHoldTimer = 0.0f;
-            UI.gameOverFadeTimer = 0.0f;
-            }
-        }
-
-        if (GAME.gameState == PLAYER_DYING) {
-            // A animacao do player roda em TEMPO REAL: se entrasse na camera lenta
-            // ela congelaria no meio junto com o mundo.
-            const float realDeltaTime = GetFrameTime();
-
-            // mundo desacelerando de slowMotionStart ate parar de vez
-            player.deathTimer += realDeltaTime;
-            GAME.worldTimeScale = slowMotionStart *
-                (1.0f - Clamp(player.deathTimer / slowMotionDuration, 0.0f, 1.0f));
-
-            if (player.currentFrame < getPlayerFrameCount() - 1) {
-                player.frameTimer += realDeltaTime;
-
-                if (player.frameTimer >= playerDeathFrameDuration) {
-                    player.frameTimer = 0.0f;
-                    player.currentFrame++;
-                }
-            } else {
-                // travado no ultimo frame: conta o tempo de leitura antes do menu
-                player.deathHoldTimer += realDeltaTime;
-
-                if (player.deathHoldTimer >= gameOverDelay) {
-                    GAME.gameState = GAME_OVER;
-                    cashOutRun();   // morreu: leva o depositado + a fatia da rampa
-                }
-            }
-        }
-
-        if (GAME.gameState == GAME_OVER) {
-            GAME.worldTimeScale = 0.0f;        // mundo parado por baixo do menu
-            UI.gameOverFadeTimer += GetFrameTime();
-
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-                CheckCollisionPointRec(GetMousePosition(), gameOverMenuButton)) {
-                audioPlayMenuMusic();
-                GAME.worldTimeScale = 1.0f;
-                GAME.gameState = MENU;
-            }
-        }
-
-        if (GAME.gameState == BOSS_DEFEATED) {
-            GAME.worldTimeScale = 0.0f;   // mundo parado por baixo da tela
-
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                const Vector2 bossClick = GetMousePosition();
-
-                if (CheckCollisionPointRec(bossClick, bossContinueButton)) {
-                    GAME.worldTimeScale = 1.0f;
-                    GAME.gameState = PLAYING;
-                } else if (CheckCollisionPointRec(bossClick, bossMenuButton)) {
-                    audioPlayMenuMusic();
-                    GAME.worldTimeScale = 1.0f;
-                    GAME.gameState = MENU;
-                    cashOutRun();
-                }
-            }
-        }
-
-        if (GAME.gameState == VICTORY) {
-            GAME.worldTimeScale = 0.0f;   // mundo parado por baixo da tela
-
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                const Vector2 victoryClick = GetMousePosition();
-
-                if (CheckCollisionPointRec(victoryClick, victoryContinueButton)) {
-                    // Segue a mesma run. O victoryLaps ligado e o que impede a
-                    // tela de abrir de novo no proximo frame, e tambem e o que
-                    // liga a escalada de depois da vitoria.
-                    GAME.victoryLaps++;
-                    GAME.victoryElapsed = 0.0f;
-                    GAME.worldTimeScale = 1.0f;
-                    GAME.gameState = PLAYING;
-                } else if (CheckCollisionPointRec(victoryClick, victoryMenuButton)) {
-                    audioPlayMenuMusic();
-                    GAME.worldTimeScale = 1.0f;
-                    GAME.gameState = MENU;
-                    cashOutRun();
-                }
-            }
-        }
+        // O fim da run: a vida zerada, a segunda chance, a animacao de morte e
+        // as tres telas de fim. A morte mora no runFlow.cpp e o clique das telas
+        // no userInterface.cpp, do lado do desenho de cada uma.
+        updatePlayerDeath();
+        handleEndOfRunInput();
 
         Vector2 mouseScreen = GetMousePosition();
         Vector2 mouseWorld = GetScreenToWorld2D(mouseScreen, camera);
@@ -577,29 +465,10 @@ int main() {
             // Mora no enemies.cpp.
             updateEnemyLifecycle(xpOrbMode);
 
-            // ---------------- VITORIA ----------------
-            // Os tres minotauros mortos fecham a run. So dispara uma vez por
-            // volta: o victoryLaps sobe junto, e quem continuar nao cai aqui de
-            // novo no frame seguinte.
-            if (GAME.bossScreenPending && GAME.gameState == PLAYING) {
-                GAME.bossScreenPending = false;
-
-                // Matar chefe GUARDA o ouro: dali em diante aquele trecho esta
-                // garantido, e continuar passa a arriscar so o que vier depois.
-                // Sem isso, continuar seria arriscar ouro ja conquistado, e
-                // ninguem apertaria CONTINUAR duas vezes.
-                bankRunGold();
-                GAME.gameState = BOSS_DEFEATED;
-            }
-
-            if (GAME.bossesKilled >= 3 && GAME.gameState == PLAYING &&
-                GAME.victoryLaps == 0) {
-                GAME.gameState = VICTORY;
-
-                // Vencer deposita: o terceiro chefe caiu, e o que estava em
-                // risco passa a estar garantido mesmo se o player continuar.
-                bankRunGold();
-            }
+            // Ganhar: um chefe caido abre a tela de chefe, o terceiro abre a de
+            // vitoria. Os dois depositam o ouro na hora. Mora no runFlow.cpp, e
+            // tem que vir depois do updateEnemyLifecycle() - ver o header dele.
+            checkRunVictory();
 
             // ---------------- OURO NO CHAO ----------------
             // Fora do raio do ima o ouro so fica parado (sem timer: some quando o

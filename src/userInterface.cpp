@@ -1564,3 +1564,62 @@ void handlePauseAndSettingsInput(GameState frameState, XpOrbMode& xpOrbMode) {
         audioSetMusicVolume(UI.musicVolume);
     }
 }
+
+
+// ---- O CLIQUE DAS TRES TELAS DE FIM DE RUN ----
+// Ver o userInterface.h: por que esta funcao nao recebe o frameState, e por
+// que o CONTINUAR nao mexe em ouro.
+void handleEndOfRunInput() {
+    if (GAME.gameState == GAME_OVER) {
+        GAME.worldTimeScale = 0.0f;        // mundo parado por baixo do menu
+        UI.gameOverFadeTimer += GetFrameTime();
+
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            CheckCollisionPointRec(GetMousePosition(), gameOverMenuButton)) {
+            audioPlayMenuMusic();
+            GAME.worldTimeScale = 1.0f;
+            GAME.gameState = MENU;
+        }
+    }
+
+    if (GAME.gameState == BOSS_DEFEATED) {
+        GAME.worldTimeScale = 0.0f;   // mundo parado por baixo da tela
+
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            const Vector2 bossClick = GetMousePosition();
+
+            if (CheckCollisionPointRec(bossClick, bossContinueButton)) {
+                GAME.worldTimeScale = 1.0f;
+                GAME.gameState = PLAYING;
+            } else if (CheckCollisionPointRec(bossClick, bossMenuButton)) {
+                audioPlayMenuMusic();
+                GAME.worldTimeScale = 1.0f;
+                GAME.gameState = MENU;
+                cashOutRun();
+            }
+        }
+    }
+
+    if (GAME.gameState == VICTORY) {
+        GAME.worldTimeScale = 0.0f;   // mundo parado por baixo da tela
+
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            const Vector2 victoryClick = GetMousePosition();
+
+            if (CheckCollisionPointRec(victoryClick, victoryContinueButton)) {
+                // Segue a mesma run. O victoryLaps ligado e o que impede a
+                // tela de abrir de novo no proximo frame, e tambem e o que
+                // liga a escalada de depois da vitoria.
+                GAME.victoryLaps++;
+                GAME.victoryElapsed = 0.0f;
+                GAME.worldTimeScale = 1.0f;
+                GAME.gameState = PLAYING;
+            } else if (CheckCollisionPointRec(victoryClick, victoryMenuButton)) {
+                audioPlayMenuMusic();
+                GAME.worldTimeScale = 1.0f;
+                GAME.gameState = MENU;
+                cashOutRun();
+            }
+        }
+    }
+}
