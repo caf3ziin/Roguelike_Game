@@ -70,4 +70,19 @@ void updateEnemy(std::vector<Enemy>& enemies, int enemyIndex);
 //             main().
 void updateEnemyLifecycle(XpOrbMode xpOrbMode);
 
+// ---- AS LEVAS POR TEMPO ----
+// De onde vem a escalada da run: as levas chegam cada vez mais seguidas e com
+// mais inimigos, conforme o tempo e a contagem de mortes.
+//
+// A LEVA NAO TEM TAMANHO PROPRIO: ela preenche uma fatia do que falta para a
+// populacao-alvo da dificuldade. Horda cheia, leva vazia. E o que impede o
+// mapa de encher sem limite quando o jogador foge em vez de matar.
+//
+// So roda em PLAYING, pelo mesmo motivo dos relogios: com o jogo pausado, a
+// horda nao pode engrossar sozinha.
+//
+// Chamada DEPOIS do updateRunClocks(), que e de onde sai o GAME.run.elapsed
+// que a conta da leva usa neste frame.
+void updateEnemyWaves();
+
 #endif   // ENEMIES_H

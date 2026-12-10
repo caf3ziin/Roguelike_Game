@@ -160,4 +160,24 @@ void handlePauseAndSettingsInput(GameState frameState, XpOrbMode& xpOrbMode);
 // instantaneo resolve nas outras.
 void handleEndOfRunInput();
 
+// ---- AS TECLAS DE TELA: M E ESC ----
+// O lado do teclado da navegacao entre telas, irmao dos tratadores de clique
+// acima. O M abre e fecha o mapa; o ESC e uma cadeia de else-if que, de cada
+// tela, diz para onde voltar.
+//
+// O LEVEL_UP nao aparece nessa cadeia de proposito: com a tela de melhoria
+// aberta o ESC nao faz nada, e o jogador e obrigado a escolher uma carta antes
+// de poder pausar de novo.
+//
+// LE O ESTADO ATUAL, e nao um instantaneo, ao contrario dos cliques. Duas
+// teclas diferentes nao podem ser apertadas no mesmo frame com a mesma
+// consequencia de um clique que atravessa duas telas: cada IsKeyPressed e por
+// borda, e a cadeia do ESC testa estados que o M nao produz. Mudar isto para
+// frameState mudaria comportamento, nao conserta nada.
+//
+// xpOrbMode - por VALOR: a unica coisa feita com ele e repassar ao
+//             saveSettings, quando o ESC fecha as configuracoes. Esta funcao
+//             nao altera configuracao nenhuma, e a assinatura diz isso.
+void handleScreenKeys(XpOrbMode xpOrbMode);
+
 #endif   // USER_INTERFACE_H

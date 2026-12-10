@@ -974,3 +974,35 @@ void updateEnemyLifecycle(XpOrbMode xpOrbMode) {
         }
     }
 }
+
+// ---- AS LEVAS POR TEMPO ----
+// Ver o enemies.h: a leva preenche uma fatia do que falta para a
+// populacao-alvo, e vem depois do updateRunClocks().
+void updateEnemyWaves() {
+    // De onde vem a escalada da run: as levas chegam cada vez mais seguidas
+    // e com mais inimigos. So em PLAYING, pelo mesmo motivo do relogio -
+    // pausado, a horda nao pode engrossar sozinha.
+    if (GAME.gameState == PLAYING) {
+        GAME.spawnTimer -= getWorldDeltaTime();
+
+        if (GAME.spawnTimer <= 0.0f) {
+            // A leva nao tem tamanho proprio: ela preenche uma fatia do que
+            // falta para a populacao-alvo da dificuldade. Horda cheia, leva
+            // vazia.
+            const int target = enemyTargetPopulation(
+                DIFFICULTIES[GAME.difficulty],
+                GAME.normalEnemiesKilled, GAME.run.elapsed);
+
+            const int missing = target - countLivingEnemies(GAME.enemies);
+
+            spawnNormalEnemies(GAME.enemies, enemyWaveSize(missing), target);
+
+            // Conta o intervalo novo a partir de ZERO, e nao somando no
+            // que sobrou: com o intervalo encurtando, um saldo negativo
+            // grande (depois de uma pausa longa) soltaria varias levas
+            // seguidas no mesmo instante.
+            GAME.spawnTimer =
+                enemySpawnInterval(GAME.normalEnemiesKilled, GAME.run.elapsed);
+        }
+    }
+}

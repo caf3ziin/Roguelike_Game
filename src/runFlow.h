@@ -67,4 +67,25 @@ void updatePlayerDeath();
 // roda o fim de vida dos inimigos.
 void checkRunVictory();
 
+// ---------------------------------------------------------------------------
+// OS RELOGIOS DA RUN
+// ---------------------------------------------------------------------------
+// Dois, e os dois so andam em PLAYING:
+//
+//   GAME.run.elapsed      o tempo da run. E uma das duas entradas da escalada
+//                         (a outra e a contagem de mortes), entao pausar ou
+//                         abrir a tela de melhoria NAO pode faze-lo andar - a
+//                         dificuldade subiria de graca, com o jogo parado.
+//
+//   GAME.victoryElapsed   o tempo DEPOIS da vitoria. So comeca a contar
+//                         quando o jogador aperta CONTINUAR (victoryLaps > 0),
+//                         e e ele que faz a escalada de depois apertar.
+//
+// Os dois usam GetFrameTime() e nao o getWorldDeltaTime(): a camera lenta da
+// morte nao deve desacelerar a dificuldade. Quem morreu nao esta mais subindo
+// de dificuldade de qualquer jeito, mas o numero ficaria errado no resumo.
+//
+// Vem ANTES das levas: a leva le o GAME.run.elapsed deste frame.
+void updateRunClocks();
+
 #endif   // RUN_FLOW_H

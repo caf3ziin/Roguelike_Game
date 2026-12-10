@@ -237,30 +237,10 @@ int main() {
 
         if (frameState == STATUS_TREE)
             handleSkillTreeInput();
-        if (IsKeyPressed(KEY_F1)) GAME.debugModeON = (GAME.debugModeON + 1) % 2;
-        // ---- F2: TROCA DE SKIN (SO NO DEBUG) ----
-        // Antes isto valia sempre; agora e ferramenta de debug e exige o F1
-        // ligado, para a skin nao ser trocada no meio de uma run de verdade.
-        // a skin nao muda depois que o player morre: a animacao de morte tem que
-        // terminar na mesma skin em que a run foi jogada
-        if (GAME.debugModeON && IsKeyPressed(KEY_F2) &&
-            GAME.gameState != PLAYER_DYING && GAME.gameState != GAME_OVER)
-            player.skin = (PlayerSkin)((player.skin + 1) % 3);
 
-        // ---- CTRL+U: SOBE UM NIVEL (SO NO DEBUG) ----
-        // Passa pela porta de verdade com exatamente o xp que falta, em vez de
-        // mexer em run.level na mao: assim pendingLevelUps, a tela de melhoria
-        // e o brilho do level up acontecem igual a um nivel ganho jogando. Um
-        // nivel por toque, porque grantXp ja desconta o xp antes de testar o
-        // proximo limiar.
-        //
-        // CTRL+U e nao U sozinho, pelo mesmo motivo do CTRL+F10 do save: tecla
-        // solta e facil de apertar sem querer, e aqui o estrago seria pular um
-        // nivel no meio de um teste de balanceamento.
-        if (GAME.debugModeON && GAME.gameState == PLAYING &&
-            IsKeyPressed(KEY_U) &&
-            (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)))
-            grantXp(GAME.run, xpToNextLevel(GAME.run.level) - GAME.run.xp);
+        // F1, F2 e CTRL+U. So o F1 funciona com o modo desligado; as outras
+        // duas sao ferramenta e exigem ele ligado. Moram no debug.cpp.
+        handleDebugKeys();
 
         handlePauseAndSettingsInput(frameState, xpOrbMode);
 
@@ -268,79 +248,21 @@ int main() {
         // configuracoes, quem manda e a tela de tras.
         audioUpdate(UI.settingsReturnState);
 
-        // Relogio da run: anda so jogando, entao pausar ou abrir a tela de
-        // melhoria nao faz a dificuldade subir de graca.
-        if (GAME.gameState == PLAYING)
-            GAME.run.elapsed += GetFrameTime();
-
-        // Relogio de depois da vitoria: so comeca a andar quando o player
-        // escolhe continuar, e e ele que faz a escalada apertar.
-        if (GAME.gameState == PLAYING && GAME.victoryLaps > 0)
-            GAME.victoryElapsed += GetFrameTime();
-
-        // ---------------- LEVAS POR TEMPO ----------------
-        // De onde vem a escalada da run: as levas chegam cada vez mais seguidas
-        // e com mais inimigos. So em PLAYING, pelo mesmo motivo do relogio -
-        // pausado, a horda nao pode engrossar sozinha.
-        if (GAME.gameState == PLAYING) {
-            GAME.spawnTimer -= getWorldDeltaTime();
-
-            if (GAME.spawnTimer <= 0.0f) {
-                // A leva nao tem tamanho proprio: ela preenche uma fatia do que
-                // falta para a populacao-alvo da dificuldade. Horda cheia, leva
-                // vazia.
-                const int target = enemyTargetPopulation(
-                    DIFFICULTIES[GAME.difficulty],
-                    GAME.normalEnemiesKilled, GAME.run.elapsed);
-
-                const int missing = target - countLivingEnemies(GAME.enemies);
-
-                spawnNormalEnemies(GAME.enemies, enemyWaveSize(missing), target);
-
-                // Conta o intervalo novo a partir de ZERO, e nao somando no
-                // que sobrou: com o intervalo encurtando, um saldo negativo
-                // grande (depois de uma pausa longa) soltaria varias levas
-                // seguidas no mesmo instante.
-                GAME.spawnTimer =
-                    enemySpawnInterval(GAME.normalEnemiesKilled, GAME.run.elapsed);
-            }
-        }
+        // Os relogios da run e a leva de inimigos, nesta ordem e nao na
+        // outra: a conta da leva usa o GAME.run.elapsed deste frame. Moram no
+        // runFlow.cpp e no enemies.cpp, e os dois so andam em PLAYING - com o
+        // jogo pausado nem o tempo passa nem a horda engrossa.
+        updateRunClocks();
+        updateEnemyWaves();
 
         // Um frame do player: regeneracao, animacao de andar, os timers do
         // dash e da invulnerabilidade, a leitura do WASD, o disparo do dash
         // e o movimento com colisao. Mora no playerUpdate.cpp.
         updatePlayer();
 
-        // As chaves nao mudam o comportamento: o else sempre casou com o if de
-        // dentro. Elas estao aqui porque sem elas da para ler como se casasse
-        // com o IsKeyPressed, e e esse o aviso do compilador.
-        if (IsKeyPressed(KEY_M)) {
-            if (GAME.gameState == GameState::PLAYING)
-                GAME.gameState = GameState::MAP;
-            else if (GAME.gameState == MAP)
-                GAME.gameState = GameState::PLAYING;
-        }
-        if (IsKeyPressed(KEY_ESCAPE)) {
-            if (GAME.gameState == STATUS_TREE)
-                GAME.gameState = MENU;
-            else if (GAME.gameState == INSTRUCTIONS)
-                GAME.gameState = MENU;
-            else if (GAME.gameState == DIFFICULTY)
-                GAME.gameState = MENU;
-            else if (GAME.gameState == MAP)
-                GAME.gameState = PLAYING;   // ESC fecha o mapa, como o M
-            else if (GAME.gameState == PLAYING)
-                GAME.gameState = PAUSED;
-            else if (GAME.gameState == PAUSED)
-                GAME.gameState = PLAYING;
-            else if (GAME.gameState == SETTINGS) {
-                saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
-                GAME.gameState = UI.settingsReturnState;
-            }
-            // LEVEL_UP nao aparece nesta cadeia de proposito: com a tela de
-            // melhoria aberta o ESC nao faz nada, e o player e obrigado a
-            // escolher antes de poder pausar de novo.
-        }
+        // O M e o ESC: o lado do teclado da navegacao entre telas, do lado
+        // dos tratadores de clique, no userInterface.cpp.
+        handleScreenKeys(xpOrbMode);
 
         // ---------------- BRILHO DE CURA ----------------
         // Toca uma vez e para. Em tempo real, como o de level up, e sem travar

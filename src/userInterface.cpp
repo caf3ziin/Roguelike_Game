@@ -1623,3 +1623,40 @@ void handleEndOfRunInput() {
         }
     }
 }
+
+
+// ---- AS TECLAS DE TELA: M E ESC ----
+// Ver o userInterface.h: por que o LEVEL_UP nao esta na cadeia do ESC, e por
+// que esta funcao le o estado atual em vez de um instantaneo.
+void handleScreenKeys(XpOrbMode xpOrbMode) {
+    // As chaves nao mudam o comportamento: o else sempre casou com o if de
+    // dentro. Elas estao aqui porque sem elas da para ler como se casasse
+    // com o IsKeyPressed, e e esse o aviso do compilador.
+    if (IsKeyPressed(KEY_M)) {
+        if (GAME.gameState == GameState::PLAYING)
+            GAME.gameState = GameState::MAP;
+        else if (GAME.gameState == MAP)
+            GAME.gameState = GameState::PLAYING;
+    }
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        if (GAME.gameState == STATUS_TREE)
+            GAME.gameState = MENU;
+        else if (GAME.gameState == INSTRUCTIONS)
+            GAME.gameState = MENU;
+        else if (GAME.gameState == DIFFICULTY)
+            GAME.gameState = MENU;
+        else if (GAME.gameState == MAP)
+            GAME.gameState = PLAYING;   // ESC fecha o mapa, como o M
+        else if (GAME.gameState == PLAYING)
+            GAME.gameState = PAUSED;
+        else if (GAME.gameState == PAUSED)
+            GAME.gameState = PLAYING;
+        else if (GAME.gameState == SETTINGS) {
+            saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
+            GAME.gameState = UI.settingsReturnState;
+        }
+        // LEVEL_UP nao aparece nesta cadeia de proposito: com a tela de
+        // melhoria aberta o ESC nao faz nada, e o player e obrigado a
+        // escolher antes de poder pausar de novo.
+    }
+}

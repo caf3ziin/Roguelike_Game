@@ -233,3 +233,19 @@ void checkRunVictory() {
         bankRunGold();
     }
 }
+
+// ---------------------------------------------------------------------------
+// OS RELOGIOS DA RUN
+// ---------------------------------------------------------------------------
+// Ver o runFlow.h: os dois so andam em PLAYING, e este vem antes das levas.
+void updateRunClocks() {
+    // Relogio da run: anda so jogando, entao pausar ou abrir a tela de
+    // melhoria nao faz a dificuldade subir de graca.
+    if (GAME.gameState == PLAYING)
+        GAME.run.elapsed += GetFrameTime();
+
+    // Relogio de depois da vitoria: so comeca a andar quando o player
+    // escolhe continuar, e e ele que faz a escalada apertar.
+    if (GAME.gameState == PLAYING && GAME.victoryLaps > 0)
+        GAME.victoryElapsed += GetFrameTime();
+}
