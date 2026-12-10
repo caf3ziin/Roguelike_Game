@@ -1,11 +1,5 @@
 #include "raylib.h"
 #include "raymath.h"
-#include "debug.h"
-#include "skillTreeDescriptions.h"
-#include "worldGeneration.h"
-#include "runProgression.h"   // xp, nivel e melhorias da run
-#include "pathfinding.h"      // A* e linha de visada, para a perseguicao
-#include "powers.h"           // poderes da run: o eixo que fere varios de uma vez
 #include <algorithm>   // sort, para a ordenacao por Y do desenho
 #include <math.h>
 #include <stdio.h>   // sscanf, para ler o settings.txt; remove, para apagar o save
@@ -14,23 +8,15 @@
 #include <random>
 #include <ctime>
 
-
-using namespace std;
-
-/*
-    TODO (a lista do autor, de quando o projeto comecou):
-        - Sistema de itens
-        - criar diferentes tipos de projéteis
-        - criar armas corpo a corpo
-        - adicionar música "Never Gonna Give You Up - 8 bit" como easter egg
-        - criar a geração de fases do mundo
-        - criar sistema de xp e levels          <- feito
-        - criar geração de poderes aleatórios a cada level novo   <- feito
-*/
-
 // ---- MODULOS DO JOGO ----
 // O que era um main.cpp de 7000 linhas virou estes
 // modulos. Cada header diz, no topo, o que ele cobre.
+#include "debug.h"
+#include "skillTreeDescriptions.h"
+#include "worldGeneration.h"
+#include "runProgression.h"   // xp, nivel e melhorias da run
+#include "pathfinding.h"      // A* e linha de visada, para a perseguicao
+#include "powers.h"           // poderes da run: o eixo que fere varios de uma vez
 #include "gameTypes.h"
 #include "gameState.h"
 #include "worldCollision.h"
@@ -57,23 +43,23 @@ using namespace std;
 #include "powersRuntime.h"   // os seis poderes rodando contra os inimigos
 
 
+using namespace std;
 
-// Tempo do frame ja multiplicado pela escala do mundo.
+/*
+    TODO (a lista do autor, de quando o projeto comecou):
+        - Sistema de itens
+        - criar diferentes tipos de projéteis
+        - criar armas corpo a corpo
+        - adicionar música "Never Gonna Give You Up - 8 bit" como easter egg
+        - criar a geração de fases do mundo
+        - criar sistema de xp e levels          <- feito
+        - criar geração de poderes aleatórios a cada level novo   <- feito
+*/
 
 
-
-
-
-// FIM DAS STRUCTS
-//------------------------------------------------------------------------------------------
-//------------------------------------------------------------------------------------------
 
 // definicao do saveGame fica mais abaixo, junto do resto do save.
 void saveGame();
-// achou lugar livre - perto da borda do mapa boa parte do anel cai na agua ou
-//
-
-
 
 
 // raylib.com
@@ -156,28 +142,11 @@ int main() {
     // O dano da machadada nao e mais constante: sai de axeDamage(player), que
     // escala com o ataque fisico. No attackPower de fabrica da os mesmos 30.
 
-
-
-
-
     bool quitRequested = false;   // botao SAIR: encerra o loop no fim do frame
-
-
 
     applySkillLevels();
 
-
-
     layoutLevelUpCards(levelUpBaseCards);
-
-
-
-
-
-
-
-
-
 
     player.body.collider.size =     { 32.0f, 64.0f };
     player.body.collider.offset =   { 0.0f, 24.0f };
