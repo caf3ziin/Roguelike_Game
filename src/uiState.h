@@ -44,6 +44,25 @@ struct UiState {
     // struct so tem coisa que nao mexe (ver o cabecalho). Ela continua local
     // do main(), que a entrega por parametro a quem precisa.
 
+    // ---- ARVORE DE HABILIDADES: ARRASTAR A TELA ----
+    // Deslocamento atual da arvore. O clampSkillTreePan() o mantem dentro da
+    // imagem de fundo, senao daria para arrastar a arvore para fora da tela.
+    Vector2 skillTreePan = { 0.0f, 0.0f };
+
+    // Onde o arraste comecou: a posicao do cursor e o pan daquele instante. O
+    // deslocamento e sempre medido do inicio do arraste, e nao somado frame a
+    // frame, para o erro nao acumular.
+    Vector2 skillTreeDragStart = { 0.0f, 0.0f };
+    Vector2 skillTreePanStart = { 0.0f, 0.0f };
+
+    bool skillTreeDragging = false;
+
+    // O cursor chegou a ANDAR durante o arraste? E o que separa arrastar de
+    // clicar: soltar o botao sobre um no compra o no, mas soltar depois de ter
+    // arrastado nao pode comprar nada - senao todo arraste que terminasse em
+    // cima de um no gastaria ouro sem o jogador pedir.
+    bool skillTreeDidDrag = false;
+
     // Pagina aberta na tela COMO JOGAR.
     int instructionPage = 0;
 

@@ -86,6 +86,19 @@ inline constexpr Rectangle quitButton = {
         menuButtonTop + menuButtonStep * 4, menuButtonW, menuButtonH
     };
 
+// ---- A ARVORE DE HABILIDADES ----
+// O centro da arvore na imagem de fundo (1376x768), nao no meio da tela: e o
+// ponto de onde todos os ramos saem.
+inline constexpr Vector2 statusTreeCenter = { 700.0f, 430.0f };
+
+inline constexpr float statusNodeRadius = 12.0f;
+
+// O espacamento encolheu de ~110 para 48 quando os ramos passaram de tres nos
+// para ate seis: com o antigo, os ramos de seis nos saiam da imagem de fundo.
+inline constexpr float skillNodeSpacing = 48.0f;
+
+inline constexpr float skillTreeZoom = 1.6f;
+
 inline constexpr Rectangle statusTreeBackButton = { 20.0f, 20.0f, 140.0f, 45.0f };
 
     // ---- TELA DE INSTRUCOES ----
