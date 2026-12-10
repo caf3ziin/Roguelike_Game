@@ -42,7 +42,7 @@ fi
 deps=""
 for d in runProgression powers pathfinding skillTreeDescriptions worldGeneration \
          gameState worldCollision sprites enemies combat powersRuntime economy saveFile \
-         uiState instructionsContent userInterface; do
+         uiState instructionsContent uiWidgets debug skillTree runFlow audio userInterface; do
   [ -f "$SRC/$d.cpp" ] && deps="$deps $SRC/$d.cpp"
 done
 

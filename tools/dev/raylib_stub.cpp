@@ -102,6 +102,28 @@ bool IsMouseButtonDown(int button)     { (void)button; return false; }
 bool IsMouseButtonReleased(int button) { (void)button; return false; }
 float GetMouseWheelMove(void)          { return 0.0f; }
 
+// Janela e monitor: o teste roda sem janela nenhuma. Devolvem numeros fixos
+// para a conta do letterbox dar sempre o mesmo resultado.
+bool CheckCollisionPointCircle(Vector2 p, Vector2 c, float r) { (void)p;(void)c;(void)r; return false; }
+
+bool IsWindowFullscreen(void)      { return false; }
+void ToggleFullscreen(void)        { }
+void SetWindowSize(int w, int h)   { (void)w;(void)h; }
+int  GetCurrentMonitor(void)       { return 0; }
+int  GetMonitorWidth(int monitor)  { (void)monitor; return 1920; }
+int  GetMonitorHeight(int monitor) { (void)monitor; return 1080; }
+
+// Audio: o dispositivo nunca e aberto. Tudo no-op; nada aqui devolve valor
+// que alguem compare.
+void  InitAudioDevice(void)                        { }
+void  CloseAudioDevice(void)                       { }
+Music LoadMusicStream(const char* f)               { (void)f; Music m = {}; return m; }
+void  UnloadMusicStream(Music m)                   { (void)m; }
+void  PlayMusicStream(Music m)                     { (void)m; }
+void  StopMusicStream(Music m)                     { (void)m; }
+void  UpdateMusicStream(Music m)                   { (void)m; }
+void  SetMusicVolume(Music m, float v)             { (void)m;(void)v; }
+
 // Estas duas sao texto puro, sem nada de janela: valem a implementacao de
 // verdade. Um stub que devolvesse valor fixo faria o teste medir o stub.
 unsigned int TextLength(const char* text) {

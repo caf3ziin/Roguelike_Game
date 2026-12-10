@@ -65,77 +65,77 @@ void openLevelUpScreen() {
 }
 
 void handleLevelUpChoice(GameState frameState) {
-// ---------------- ESCOLHA DA MELHORIA ----------------
-// Dois passos: a carta so MARCA, e o botao de confirmar e quem aplica.
-// Da para trocar de ideia quantas vezes quiser antes de confirmar.
-if (frameState == LEVEL_UP && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-    const Vector2 cardCursor = GetMousePosition();
+    // ---------------- ESCOLHA DA MELHORIA ----------------
+    // Dois passos: a carta so MARCA, e o botao de confirmar e quem aplica.
+    // Da para trocar de ideia quantas vezes quiser antes de confirmar.
+    if (frameState == LEVEL_UP && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        const Vector2 cardCursor = GetMousePosition();
 
-    // O quadro de status e desenhado POR CIMA das cartas, entao o
-    // clique nele tem de ser consumido antes - senao escolheria a carta
-    // que estiver embaixo.
-    bool clickUsedByStats = false;
+        // O quadro de status e desenhado POR CIMA das cartas, entao o
+        // clique nele tem de ser consumido antes - senao escolheria a carta
+        // que estiver embaixo.
+        bool clickUsedByStats = false;
 
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        const Vector2 statsClick = GetMousePosition();
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            const Vector2 statsClick = GetMousePosition();
 
-        if (CheckCollisionPointRec(statsClick, levelUpStatsButton)) {
-            UI.levelUpStatsOpen = !UI.levelUpStatsOpen;
-            clickUsedByStats = true;
-        } else if (UI.levelUpStatsOpen &&
-                   CheckCollisionPointRec(statsClick, levelUpStatsPanel)) {
-            clickUsedByStats = true;
-        }
-    }
-
-    for (int slot = 0; slot < GAME.run.choiceCount && !clickUsedByStats; slot++) {
-        if (GAME.run.choices[slot] < 0)
-            continue;
-
-        if (CheckCollisionPointRec(cardCursor, UI.levelUpCards[slot])) {
-            GAME.run.selected = slot;
-            break;
-        }
-    }
-
-    // O botao so vale com uma carta marcada: sem isso, clicar nele
-    // antes de escolher leria levelUpChoices[-1].
-    if (GAME.run.selected >= 0 &&
-        CheckCollisionPointRec(cardCursor, levelUpConfirmButton)) {
-        const int chosenCard = GAME.run.choices[GAME.run.selected];
-
-        UI.levelUpStatsOpen = false;   // nao carrega aberto para a proxima tela
-
-        if (UI.levelUpIsPower) {
-            applyPower(chosenCard, GAME.powers);
-        } else {
-            applyUpgrade(chosenCard, player, GAME.run);
-
-            // CURATIVO e cura pontual, entao acende o brilho igual ao
-            // orbe. O applyUpgrade e quem soma a vida (ele respeita o
-            // teto), e aqui so liga o efeito - chamar o healPlayer
-            // curaria de novo.
-            if (chosenCard == UP_HEAL) {
-                player.healEffectPlaying = true;
-                player.healEffectFrame = 0;
-                player.healEffectTimer = 0.0f;
+            if (CheckCollisionPointRec(statsClick, levelUpStatsButton)) {
+                UI.levelUpStatsOpen = !UI.levelUpStatsOpen;
+                clickUsedByStats = true;
+            } else if (UI.levelUpStatsOpen &&
+                       CheckCollisionPointRec(statsClick, levelUpStatsPanel)) {
+                clickUsedByStats = true;
             }
         }
 
-        // O applyUpgrade mexe no stats.speed; quem anda e o corpo,
-        // que e do Players e nao da progressao. Sincroniza aqui.
-        player.body.speed = (float)player.speed;
+        for (int slot = 0; slot < GAME.run.choiceCount && !clickUsedByStats; slot++) {
+            if (GAME.run.choices[slot] < 0)
+                continue;
 
-        GAME.run.pendingLevelUps--;
+            if (CheckCollisionPointRec(cardCursor, UI.levelUpCards[slot])) {
+                GAME.run.selected = slot;
+                break;
+            }
+        }
 
-        // Dois niveis de uma vez: sorteia a proxima tela em vez de
-        // devolver o player ao jogo com uma escolha ainda na fila.
-        if (GAME.run.pendingLevelUps > 0) {
-            openLevelUpScreen();
-        } else {
-            GAME.run.selected = -1;
-            GAME.gameState = PLAYING;
+        // O botao so vale com uma carta marcada: sem isso, clicar nele
+        // antes de escolher leria levelUpChoices[-1].
+        if (GAME.run.selected >= 0 &&
+            CheckCollisionPointRec(cardCursor, levelUpConfirmButton)) {
+            const int chosenCard = GAME.run.choices[GAME.run.selected];
+
+            UI.levelUpStatsOpen = false;   // nao carrega aberto para a proxima tela
+
+            if (UI.levelUpIsPower) {
+                applyPower(chosenCard, GAME.powers);
+            } else {
+                applyUpgrade(chosenCard, player, GAME.run);
+
+                // CURATIVO e cura pontual, entao acende o brilho igual ao
+                // orbe. O applyUpgrade e quem soma a vida (ele respeita o
+                // teto), e aqui so liga o efeito - chamar o healPlayer
+                // curaria de novo.
+                if (chosenCard == UP_HEAL) {
+                    player.healEffectPlaying = true;
+                    player.healEffectFrame = 0;
+                    player.healEffectTimer = 0.0f;
+                }
+            }
+
+            // O applyUpgrade mexe no stats.speed; quem anda e o corpo,
+            // que e do Players e nao da progressao. Sincroniza aqui.
+            player.body.speed = (float)player.speed;
+
+            GAME.run.pendingLevelUps--;
+
+            // Dois niveis de uma vez: sorteia a proxima tela em vez de
+            // devolver o player ao jogo com uma escolha ainda na fila.
+            if (GAME.run.pendingLevelUps > 0) {
+                openLevelUpScreen();
+            } else {
+                GAME.run.selected = -1;
+                GAME.gameState = PLAYING;
+            }
         }
     }
-}
 }

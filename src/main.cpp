@@ -46,6 +46,7 @@ using namespace std;
 #include "audio.h"
 #include "drops.h"
 #include "worldDraw.h"
+#include "runFlow.h"
 #include "levelUp.h"
 #include "skillTree.h"
 #include "userInterface.h"
@@ -183,121 +184,6 @@ int main() {
 
 
 
-    auto startGame = [&]() {
-        unsigned int seed = (unsigned int)time(nullptr);
-        SetRandomSeed(seed);
-        gen.seed(seed);
-        GAME.seed = seed;
-        printSeedDebug(GAME.seed);
-
-        GAME.projectiles.clear();
-        GAME.goldDrops.clear();
-        GAME.axeDrops.clear();
-        GAME.impacts.clear();        // senao a run nova comeca com efeitos da anterior
-        GAME.dashTrails.clear();
-        GAME.afterimages.clear();
-        GAME.axeOwned = false;
-        GAME.axeDropped = false;
-        GAME.axeCooldownTimer = 0.0f;
-        GAME.axeSwingTimer = 0.0f;
-        GAME.axeSwingDirection = { 1.0f, 0.0f };
-        GAME.runGold = 0;
-        GAME.normalEnemiesKilled = 0;
-        GAME.bossesSpawned = 0;
-        GAME.bossesKilled = 0;
-        GAME.bossAlive = false;
-        GAME.bossScreenPending = false;
-        GAME.bankedGold = 0;
-        GAME.killsSinceBank = 0;
-        GAME.respawnCarry = 0.0f;
-        GAME.revivesLeft = player.reviveLevel;   // recarrega a cada run
-        GAME.victoryLaps = 0;
-        GAME.victoryElapsed = 0.0f;
-        GAME.powers.reset();   // nenhum poder atravessa de uma run para a outra
-
-        // Primeira leva so depois do intervalo cheio: a run comeca com os
-        // inimigos iniciais e da um respiro antes da horda engrossar.
-        GAME.spawnTimer = enemySpawnInterval(0, 0.0f);
-
-        // Primeiro orbe de vida sorteado como todos os outros. O reset do
-        // RunProgress zera a lista; o relogio e sorteado aqui, que e onde mora
-        // o gerador.
-        {
-            uniform_real_distribution<float> ranFirstOrb(
-                healthOrbSpawnMin, healthOrbSpawnMax);
-            GAME.run.healthOrbTimer = ranFirstOrb(gen);
-        }
-
-        // ---------------- RESET DA PROGRESSAO DA RUN ----------------
-        // Toda run comeca no nivel 1, sem xp e sem nenhuma melhoria de nivel.
-        GAME.run.reset();
-
-        // Ataque, defesa e velocidade voltam a ser SO o que a loja comprou: o
-        // applySkillLevels recalcula a partir dos niveis salvos, apagando
-        // qualquer ganho de nivel da run anterior.
-        applySkillLevels();
-
-        // Os demais nao passam pela loja, entao voltam ao valor de fabrica do
-        // struct - tirado de um Players novo em vez de numeros repetidos aqui,
-        // para nao sair de sincronia se os padroes mudarem.
-        const Players playerDefaults;
-
-        // maxHealthPoints NAO entra nesta lista: ele passou a vir da arvore
-        // (ramo VITALIDADE) e quem o calcula e o applySkillLevels, logo acima.
-        // Zerar aqui apagaria o ramo inteiro em silencio - a vida voltaria a
-        // 100 toda run e o player nunca entenderia por que pagou por ela.
-        player.attackDelay      = playerDefaults.attackDelay;
-        player.dashCooldown     = playerDefaults.dashCooldown;
-        player.projectileCount  = playerDefaults.projectileCount;
-        player.projectilePierce = playerDefaults.projectilePierce;
-        player.dashDamage       = playerDefaults.dashDamage;
-        player.lifeSteal        = playerDefaults.lifeSteal;
-        player.magnetScale      = playerDefaults.magnetScale;
-        player.damageScale      = playerDefaults.damageScale;
-        player.healthRegen      = playerDefaults.healthRegen;
-        player.regenCarry       = playerDefaults.regenCarry;
-        player.projectileRange  = playerDefaults.projectileRange;
-
-        // Depois do reset acima, senao a vida cheia seria a da run passada.
-        player.healthPoints = player.maxHealthPoints;
-        player.body.speed = (float)player.speed;
-        player.body.position = GAME.world.Center;
-        player.facingLeft = false;
-        player.attackTimer = 0.0f;         // sem cooldown herdado da run passada
-        player.dashTimer = 0.0f;
-        player.dashCooldownTimer = 0.0f;
-        player.invulnerableTimer = 0.0f;   // senao a run nova comeca imune
-        player.hitFlashTimer = 0.0f;
-        player.afterimageDistance = 0.0f;
-        player.dashBarFade = 0.0f;
-        player.deathTimer = 0.0f;
-        player.deathHoldTimer = 0.0f;
-        player.healEffectPlaying = false;   // senao a run nova comeca brilhando
-        player.healEffectFrame = 0;
-        player.healEffectTimer = 0.0f;
-        setPlayerAnimation(PLAYER_IDLE);
-        player.currentFrame = 0;
-        player.frameTimer = 0.0f;
-        GAME.worldTimeScale = 1.0f;
-        UI.gameOverFadeTimer = 0.0f;
-
-        WorldGenConfig worldConfig;
-        worldConfig.tileSize         = GAME.TILE;
-        worldConfig.mapWidthInTiles  = GAME.MAP_W;
-        worldConfig.mapHeightInTiles = GAME.MAP_H;
-        worldConfig.playerSpawn      = GAME.world.Center;
-
-        generateWorld(worldProps, tiles, worldConfig, seed);
-
-        GAME.enemies.clear();
-        // Quantos ja estao no mapa quando a run comeca: sai da dificuldade.
-        // Com o spawn em anel eles nascem TODOS em volta do player, entao este
-        // numero e o peso dos primeiros segundos.
-        createEnemies(GAME.enemies, DIFFICULTIES[GAME.difficulty].initialEnemies);
-
-        audioPlayGameMusic();
-        GAME.gameState = PLAYING;
-    };
 
     //--------------------------------------------------------------------------------------
 
@@ -337,76 +223,11 @@ int main() {
         // abria a tela e ja saia dela, salvando o settings.txt no caminho.
         const GameState frameState = GAME.gameState;
 
-        if (frameState == MENU) {
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-                 CheckCollisionPointRec(GetMousePosition(), startButton)) {
-                // JOGAR nao comeca a run: abre a escolha de dificuldade, e e
-                // ela que chama o startGame.
-                GAME.gameState = DIFFICULTY;
-            }
+        if (frameState == MENU && handleMenuInput())
+            quitRequested = true;
 
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-                CheckCollisionPointRec(GetMousePosition(), statusTreeButton)) {
-                GAME.gameState = STATUS_TREE;
-            }
-
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-                CheckCollisionPointRec(GetMousePosition(), instructionsButton)) {
-                UI.instructionPage = 0;   // sempre abre na primeira pagina
-                GAME.gameState = INSTRUCTIONS;
-            }
-
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-                CheckCollisionPointRec(GetMousePosition(), menuSettingsButton)) {
-                UI.settingsReturnState = MENU;
-                GAME.gameState = SETTINGS;
-            }
-
-            // Nao fecha a janela aqui no meio do frame: levanta a bandeira e
-            // deixa o loop terminar, para a limpeza no fim da main (UnloadTexture,
-            // saveGame, audioShutdown) rodar como deve.
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-                CheckCollisionPointRec(GetMousePosition(), quitButton)) {
-                quitRequested = true;
-            }
-
-            // CTRL+F10 apaga o save. So no menu principal: no meio de uma run
-            // isso tiraria os upgrades que a partida esta usando. O CTRL junto
-            // evita perder tudo num F10 sem querer.
-            // F10 e nao F12: a raylib usa F12 para tirar screenshot por conta
-            // propria, e nao da para desligar isso sem recompilar a biblioteca.
-            // Quem fosse apagar o save enchia a pasta do jogo de png.
-            if (IsKeyPressed(KEY_F10) &&
-                (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) {
-                resetSaveState();
-            }
-        }
-
-        // ---- ESCOLHA DE DIFICULDADE ----
-        // Clicar numa carta ja comeca a run: nao tem botao de confirmar, que
-        // seria um clique a mais para dizer a mesma coisa. Reiniciar pela
-        // pausa nao passa por aqui e repete a dificuldade da run anterior.
-        if (frameState == DIFFICULTY) {
-            const Vector2 difficultyCursor = GetMousePosition();
-
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-                CheckCollisionPointRec(difficultyCursor, difficultyBackButton)) {
-                GAME.gameState = MENU;
-            } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                for (int i = 0; i < DIFFICULTY_COUNT; i++) {
-                    if (!CheckCollisionPointRec(difficultyCursor, difficultyCard(i)))
-                        continue;
-
-                    GAME.difficulty = (Difficulty)i;
-
-                    // Gravada agora para vir ja marcada na proxima vez que
-                    // abrir o jogo.
-                    saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
-                    startGame();
-                    break;
-                }
-            }
-        }
+        if (frameState == DIFFICULTY)
+            handleDifficultyInput(xpOrbMode);
 
         if (UI.saveResetMessageTimer > 0.0f)
             UI.saveResetMessageTimer -= GetFrameTime();   // aviso roda em tempo real
@@ -441,80 +262,7 @@ int main() {
             (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)))
             grantXp(GAME.run, xpToNextLevel(GAME.run.level) - GAME.run.xp);
 
-        if (frameState == PAUSED &&
-            IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            Vector2 mousePosition = GetMousePosition();
-
-            if (CheckCollisionPointRec(mousePosition, resumeButton)) {
-                GAME.gameState = PLAYING;
-            } else if (CheckCollisionPointRec(mousePosition, restartButton)) {
-                // Reiniciar abandona a run: fecha a conta pela rampa, igual
-                // a morrer. Se valesse menos, bastava andar ate um zumbi para
-                // converter um no outro.
-                cashOutRun();
-                startGame();
-            } else if (CheckCollisionPointRec(mousePosition, menuButton)) {
-                audioPlayMenuMusic();
-                GAME.gameState = MENU;
-                cashOutRun();   // idem: sair para o menu encerra a run
-            } else if (CheckCollisionPointRec(mousePosition, settingsButton)) {
-                UI.settingsReturnState = PAUSED;
-                GAME.gameState = SETTINGS;
-            }
-        }
-
-        if (frameState == SETTINGS &&
-            IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-            CheckCollisionPointRec(GetMousePosition(), settingsBackButton)) {
-            saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
-            GAME.gameState = UI.settingsReturnState;
-        }
-
-        // ---- CAIXA DE TELA CHEIA ----
-        // O SetWindowSize antes do toggle e o que deixa o resultado igual em
-        // qualquer maquina: sem ele o raylib tenta levar o monitor para um modo
-        // de 1280x720, e o que sai disso depende da placa. Com o tamanho do
-        // monitor setado antes, o GetScreenWidth() devolve a resolucao real e
-        // o letterbox se ajusta sozinho.
-        if (frameState == SETTINGS &&
-            IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-            CheckCollisionPointRec(GetMousePosition(), fullscreenHitArea)) {
-            UI.fullscreenEnabled = !UI.fullscreenEnabled;
-
-            if (UI.fullscreenEnabled && !IsWindowFullscreen()) {
-                const int monitor = GetCurrentMonitor();
-                SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
-                ToggleFullscreen();
-            } else if (!UI.fullscreenEnabled && IsWindowFullscreen()) {
-                ToggleFullscreen();
-                SetWindowSize(GAME.screen.Width, GAME.screen.Height);
-            }
-
-            // grava na hora: se o jogo fechar pelo X, a escolha nao se perde
-            saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
-        }
-
-        // ---- CAIXA DE ORBES DE XP ----
-        // Muda so como o xp CAI; o total sorteado e o mesmo nos dois modos,
-        // entao trocar no meio da run nao altera o balanceamento.
-        if (frameState == SETTINGS &&
-            IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-            CheckCollisionPointRec(GetMousePosition(), xpOrbModeHitArea)) {
-            xpOrbMode = (xpOrbMode == XP_ORBS_MANY) ? XP_ORBS_SINGLE : XP_ORBS_MANY;
-            saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
-        }
-
-        if (frameState == SETTINGS &&
-            IsMouseButtonDown(MOUSE_BUTTON_LEFT) &&
-            CheckCollisionPointRec(GetMousePosition(), musicSliderHitArea)) {
-            float sliderPosition = Clamp(
-                (GetMousePosition().x - musicSlider.x) / musicSlider.width,
-                0.0f,
-                1.0f
-            );
-            UI.musicVolume = (int)(roundf(sliderPosition * 20.0f) * 5.0f);
-            audioSetMusicVolume(UI.musicVolume);
-        }
+        handlePauseAndSettingsInput(frameState, xpOrbMode);
 
         // Um frame de audio. O UI.settingsReturnState vai junto porque, nas
         // configuracoes, quem manda e a tela de tras.

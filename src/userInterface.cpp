@@ -9,6 +9,10 @@
 #include "worldCollision.h"
 #include "runProgression.h"
 #include "economy.h"
+#include "saveFile.h"
+#include "skillTree.h"
+#include "runFlow.h"
+#include "audio.h"
 #include "instructionsContent.h"
 #include "tuning.h"
 
@@ -1408,5 +1412,155 @@ void handleInstructionsInput() {
     if (pageStep != 0) {
         UI.instructionPage =
             (UI.instructionPage + pageStep + instructionPageCount) % instructionPageCount;
+    }
+}
+
+bool handleMenuInput() {
+    // O pedido de sair volta como valor em vez de mexer num global: ver o
+    // header.
+    bool quitRequested = false;
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+         CheckCollisionPointRec(GetMousePosition(), startButton)) {
+        // JOGAR nao comeca a run: abre a escolha de dificuldade, e e
+        // ela que chama o startGame.
+        GAME.gameState = DIFFICULTY;
+    }
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), statusTreeButton)) {
+        GAME.gameState = STATUS_TREE;
+    }
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), instructionsButton)) {
+        UI.instructionPage = 0;   // sempre abre na primeira pagina
+        GAME.gameState = INSTRUCTIONS;
+    }
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), menuSettingsButton)) {
+        UI.settingsReturnState = MENU;
+        GAME.gameState = SETTINGS;
+    }
+
+    // Nao fecha a janela aqui no meio do frame: levanta a bandeira e
+    // deixa o loop terminar, para a limpeza no fim da main (UnloadTexture,
+    // saveGame, audioShutdown) rodar como deve.
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), quitButton)) {
+        quitRequested = true;
+    }
+
+    // CTRL+F10 apaga o save. So no menu principal: no meio de uma run
+    // isso tiraria os upgrades que a partida esta usando. O CTRL junto
+    // evita perder tudo num F10 sem querer.
+    // F10 e nao F12: a raylib usa F12 para tirar screenshot por conta
+    // propria, e nao da para desligar isso sem recompilar a biblioteca.
+    // Quem fosse apagar o save enchia a pasta do jogo de png.
+    if (IsKeyPressed(KEY_F10) &&
+        (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) {
+        resetSaveState();
+    }
+
+    return quitRequested;
+}
+
+void handleDifficultyInput(XpOrbMode& xpOrbMode) {
+    const Vector2 difficultyCursor = GetMousePosition();
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(difficultyCursor, difficultyBackButton)) {
+        GAME.gameState = MENU;
+    } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        for (int i = 0; i < DIFFICULTY_COUNT; i++) {
+            if (!CheckCollisionPointRec(difficultyCursor, difficultyCard(i)))
+                continue;
+
+            GAME.difficulty = (Difficulty)i;
+
+            // Gravada agora para vir ja marcada na proxima vez que
+            // abrir o jogo.
+            saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
+            startGame();
+            break;
+        }
+    }
+}
+
+void handlePauseAndSettingsInput(GameState frameState, XpOrbMode& xpOrbMode) {
+    if (frameState == PAUSED &&
+        IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        Vector2 mousePosition = GetMousePosition();
+
+        if (CheckCollisionPointRec(mousePosition, resumeButton)) {
+            GAME.gameState = PLAYING;
+        } else if (CheckCollisionPointRec(mousePosition, restartButton)) {
+            // Reiniciar abandona a run: fecha a conta pela rampa, igual
+            // a morrer. Se valesse menos, bastava andar ate um zumbi para
+            // converter um no outro.
+            cashOutRun();
+            startGame();
+        } else if (CheckCollisionPointRec(mousePosition, menuButton)) {
+            audioPlayMenuMusic();
+            GAME.gameState = MENU;
+            cashOutRun();   // idem: sair para o menu encerra a run
+        } else if (CheckCollisionPointRec(mousePosition, settingsButton)) {
+            UI.settingsReturnState = PAUSED;
+            GAME.gameState = SETTINGS;
+        }
+    }
+
+    if (frameState == SETTINGS &&
+        IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), settingsBackButton)) {
+        saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
+        GAME.gameState = UI.settingsReturnState;
+    }
+
+    // ---- CAIXA DE TELA CHEIA ----
+    // O SetWindowSize antes do toggle e o que deixa o resultado igual em
+    // qualquer maquina: sem ele o raylib tenta levar o monitor para um modo
+    // de 1280x720, e o que sai disso depende da placa. Com o tamanho do
+    // monitor setado antes, o GetScreenWidth() devolve a resolucao real e
+    // o letterbox se ajusta sozinho.
+    if (frameState == SETTINGS &&
+        IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), fullscreenHitArea)) {
+        UI.fullscreenEnabled = !UI.fullscreenEnabled;
+
+        if (UI.fullscreenEnabled && !IsWindowFullscreen()) {
+            const int monitor = GetCurrentMonitor();
+            SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
+            ToggleFullscreen();
+        } else if (!UI.fullscreenEnabled && IsWindowFullscreen()) {
+            ToggleFullscreen();
+            SetWindowSize(GAME.screen.Width, GAME.screen.Height);
+        }
+
+        // grava na hora: se o jogo fechar pelo X, a escolha nao se perde
+        saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
+    }
+
+    // ---- CAIXA DE ORBES DE XP ----
+    // Muda so como o xp CAI; o total sorteado e o mesmo nos dois modos,
+    // entao trocar no meio da run nao altera o balanceamento.
+    if (frameState == SETTINGS &&
+        IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), xpOrbModeHitArea)) {
+        xpOrbMode = (xpOrbMode == XP_ORBS_MANY) ? XP_ORBS_SINGLE : XP_ORBS_MANY;
+        saveSettings(UI.musicVolume, UI.fullscreenEnabled, xpOrbMode);
+    }
+
+    if (frameState == SETTINGS &&
+        IsMouseButtonDown(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(GetMousePosition(), musicSliderHitArea)) {
+        float sliderPosition = Clamp(
+            (GetMousePosition().x - musicSlider.x) / musicSlider.width,
+            0.0f,
+            1.0f
+        );
+        UI.musicVolume = (int)(roundf(sliderPosition * 20.0f) * 5.0f);
+        audioSetMusicVolume(UI.musicVolume);
     }
 }

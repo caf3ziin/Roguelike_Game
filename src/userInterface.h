@@ -112,4 +112,35 @@ void drawPauseAndSettings(XpOrbMode xpOrbMode);
 // mesmo retangulo serve para desenhar e para testar clique.
 void handleInstructionsInput();
 
+// O clique no menu principal.
+//
+// Devolve true se o jogador pediu para SAIR. O booleano volta em vez de a
+// funcao encerrar o laco porque quem controla o laco e o main() - e encerrar
+// no meio do frame deixaria metade do frame por fazer, com o settings.txt
+// gravado pela metade.
+bool handleMenuInput();
+
+// ---- ESCOLHA DE DIFICULDADE ----
+// Clicar numa carta ja comeca a run: nao tem botao de confirmar, que
+// seria um clique a mais para dizer a mesma coisa. Reiniciar pela
+// pausa nao passa por aqui e repete a dificuldade da run anterior.
+//
+// xpOrbMode - so para repassar ao saveSettings: comecar a run grava as
+//             configuracoes, e as tres vao juntas para o disco.
+void handleDifficultyInput(XpOrbMode& xpOrbMode);
+
+// O clique na pausa e nas configuracoes: voltar, reiniciar, sair para o menu,
+// tela cheia, modo dos orbes de xp e o slider de volume.
+//
+// xpOrbMode - por REFERENCIA, porque o clique altera a configuracao. Ela nao
+//             mora no UI, ao contrario do volume e da tela cheia, porque muda
+//             quantos orbes cada morte solta - ou seja, mexe no jogo. Ver a
+//             secao 2 do ARQUITETURA.md.
+// frameState - o estado no COMECO do frame. Sao cinco testes de estado la
+//              dentro, e todos tem que ver o mesmo instantaneo: o botao
+//              CONFIGURACOES da pausa fica em cima do VOLTAR das
+//              configuracoes, e sem o instantaneo o mesmo clique abre e fecha
+//              a tela. Ver a secao 3 do ARQUITETURA.md.
+void handlePauseAndSettingsInput(GameState frameState, XpOrbMode& xpOrbMode);
+
 #endif   // USER_INTERFACE_H

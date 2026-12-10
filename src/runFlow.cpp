@@ -1,0 +1,134 @@
+// Implementacao de runFlow.h - ver a documentacao dele.
+
+#include "runFlow.h"
+#include "gameState.h"
+#include "worldGeneration.h"
+#include "worldCollision.h"
+#include "enemies.h"
+#include "sprites.h"
+#include "skillTree.h"
+#include "audio.h"
+#include "runProgression.h"
+#include "tuning.h"
+#include "debug.h"
+#include "uiState.h"
+
+#include <ctime>
+
+using namespace std;
+
+void startGame() {
+    unsigned int seed = (unsigned int)time(nullptr);
+    SetRandomSeed(seed);
+    gen.seed(seed);
+    GAME.seed = seed;
+    printSeedDebug(GAME.seed);
+
+    GAME.projectiles.clear();
+    GAME.goldDrops.clear();
+    GAME.axeDrops.clear();
+    GAME.impacts.clear();        // senao a run nova comeca com efeitos da anterior
+    GAME.dashTrails.clear();
+    GAME.afterimages.clear();
+    GAME.axeOwned = false;
+    GAME.axeDropped = false;
+    GAME.axeCooldownTimer = 0.0f;
+    GAME.axeSwingTimer = 0.0f;
+    GAME.axeSwingDirection = { 1.0f, 0.0f };
+    GAME.runGold = 0;
+    GAME.normalEnemiesKilled = 0;
+    GAME.bossesSpawned = 0;
+    GAME.bossesKilled = 0;
+    GAME.bossAlive = false;
+    GAME.bossScreenPending = false;
+    GAME.bankedGold = 0;
+    GAME.killsSinceBank = 0;
+    GAME.respawnCarry = 0.0f;
+    GAME.revivesLeft = player.reviveLevel;   // recarrega a cada run
+    GAME.victoryLaps = 0;
+    GAME.victoryElapsed = 0.0f;
+    GAME.powers.reset();   // nenhum poder atravessa de uma run para a outra
+
+    // Primeira leva so depois do intervalo cheio: a run comeca com os
+    // inimigos iniciais e da um respiro antes da horda engrossar.
+    GAME.spawnTimer = enemySpawnInterval(0, 0.0f);
+
+    // Primeiro orbe de vida sorteado como todos os outros. O reset do
+    // RunProgress zera a lista; o relogio e sorteado aqui, que e onde mora
+    // o gerador.
+    {
+        uniform_real_distribution<float> ranFirstOrb(
+            healthOrbSpawnMin, healthOrbSpawnMax);
+        GAME.run.healthOrbTimer = ranFirstOrb(gen);
+    }
+
+    // ---------------- RESET DA PROGRESSAO DA RUN ----------------
+    // Toda run comeca no nivel 1, sem xp e sem nenhuma melhoria de nivel.
+    GAME.run.reset();
+
+    // Ataque, defesa e velocidade voltam a ser SO o que a loja comprou: o
+    // applySkillLevels recalcula a partir dos niveis salvos, apagando
+    // qualquer ganho de nivel da run anterior.
+    applySkillLevels();
+
+    // Os demais nao passam pela loja, entao voltam ao valor de fabrica do
+    // struct - tirado de um Players novo em vez de numeros repetidos aqui,
+    // para nao sair de sincronia se os padroes mudarem.
+    const Players playerDefaults;
+
+    // maxHealthPoints NAO entra nesta lista: ele passou a vir da arvore
+    // (ramo VITALIDADE) e quem o calcula e o applySkillLevels, logo acima.
+    // Zerar aqui apagaria o ramo inteiro em silencio - a vida voltaria a
+    // 100 toda run e o player nunca entenderia por que pagou por ela.
+    player.attackDelay      = playerDefaults.attackDelay;
+    player.dashCooldown     = playerDefaults.dashCooldown;
+    player.projectileCount  = playerDefaults.projectileCount;
+    player.projectilePierce = playerDefaults.projectilePierce;
+    player.dashDamage       = playerDefaults.dashDamage;
+    player.lifeSteal        = playerDefaults.lifeSteal;
+    player.magnetScale      = playerDefaults.magnetScale;
+    player.damageScale      = playerDefaults.damageScale;
+    player.healthRegen      = playerDefaults.healthRegen;
+    player.regenCarry       = playerDefaults.regenCarry;
+    player.projectileRange  = playerDefaults.projectileRange;
+
+    // Depois do reset acima, senao a vida cheia seria a da run passada.
+    player.healthPoints = player.maxHealthPoints;
+    player.body.speed = (float)player.speed;
+    player.body.position = GAME.world.Center;
+    player.facingLeft = false;
+    player.attackTimer = 0.0f;         // sem cooldown herdado da run passada
+    player.dashTimer = 0.0f;
+    player.dashCooldownTimer = 0.0f;
+    player.invulnerableTimer = 0.0f;   // senao a run nova comeca imune
+    player.hitFlashTimer = 0.0f;
+    player.afterimageDistance = 0.0f;
+    player.dashBarFade = 0.0f;
+    player.deathTimer = 0.0f;
+    player.deathHoldTimer = 0.0f;
+    player.healEffectPlaying = false;   // senao a run nova comeca brilhando
+    player.healEffectFrame = 0;
+    player.healEffectTimer = 0.0f;
+    setPlayerAnimation(PLAYER_IDLE);
+    player.currentFrame = 0;
+    player.frameTimer = 0.0f;
+    GAME.worldTimeScale = 1.0f;
+    UI.gameOverFadeTimer = 0.0f;
+
+    WorldGenConfig worldConfig;
+    worldConfig.tileSize         = GAME.TILE;
+    worldConfig.mapWidthInTiles  = GAME.MAP_W;
+    worldConfig.mapHeightInTiles = GAME.MAP_H;
+    worldConfig.playerSpawn      = GAME.world.Center;
+
+    generateWorld(worldProps, tiles, worldConfig, seed);
+
+    GAME.enemies.clear();
+    // Quantos ja estao no mapa quando a run comeca: sai da dificuldade.
+    // Com o spawn em anel eles nascem TODOS em volta do player, entao este
+    // numero e o peso dos primeiros segundos.
+    createEnemies(GAME.enemies, DIFFICULTIES[GAME.difficulty].initialEnemies);
+
+    audioPlayGameMusic();
+    GAME.gameState = PLAYING;
+}
