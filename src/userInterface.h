@@ -180,4 +180,21 @@ void handleEndOfRunInput();
 //             nao altera configuracao nenhuma, e a assinatura diz isso.
 void handleScreenKeys(XpOrbMode xpOrbMode);
 
+// ---- O ENCAIXE DA JANELA ----
+// Par que faz a resolucao virtual funcionar. Ver o ViewportFit, no gameTypes.h.
+//
+// O fitViewportToWindow() faz duas coisas, e as duas tem que acontecer no TOPO
+// do frame: calcula o encaixe e desfaz a escala no mouse, com SetMouseOffset e
+// SetMouseScale. E por causa da segunda que o GetMousePosition() do resto do
+// frame devolve coordenada de 1280x720, e e por isso que um retangulo do
+// uiLayout.h serve para desenhar E para testar clique, sem conversao nenhuma.
+// Chamada depois do primeiro clique do frame ja seria tarde.
+ViewportFit fitViewportToWindow();
+
+// Joga a textura do jogo na janela, centralizada e no maior tamanho que
+// couber. Unico desenho em coordenada de janela de verdade em todo o projeto.
+// Nao abre nem fecha o frame: BeginDrawing, ClearBackground e EndDrawing
+// continuam no main(), porque o frame e dele.
+void drawGameTexture(RenderTexture2D target, ViewportFit fit);
+
 #endif   // USER_INTERFACE_H

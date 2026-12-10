@@ -3,6 +3,7 @@
 #include "combat.h"
 #include "gameState.h"
 #include "worldCollision.h"
+#include "sprites.h"   // effectsSprites.healSparkleFrames, no brilho da cura
 
 using namespace std;
 
@@ -144,3 +145,23 @@ void healPlayer(int amount) {
 
 // Vista do mapa para o A*. Aponta direto para o vetor de tiles, sem copia.
 // Tudo que nao e FLOOR bloqueia, e isso ja inclui arvore, pedra e lago, porque
+
+// ---- O BRILHO DA CURA ----
+// Ver o combat.h: por que o contador esta aqui e nao no effects.cpp.
+void updateHealGlow() {
+    // Toca uma vez e para. Em tempo real, como o de level up, e sem travar
+    // nada: e so um aviso visual de que a vida subiu.
+    if (player.healEffectPlaying) {
+        player.healEffectTimer += GetFrameTime();
+
+        if (player.healEffectTimer >= healEffectFrameDuration) {
+            player.healEffectTimer -= healEffectFrameDuration;
+            player.healEffectFrame++;
+
+            if (player.healEffectFrame >= effectsSprites.healSparkleFrames) {
+                player.healEffectPlaying = false;
+                player.healEffectFrame = 0;
+            }
+        }
+    }
+}

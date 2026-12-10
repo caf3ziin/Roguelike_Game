@@ -624,4 +624,21 @@ struct DrawItem {
     int index;       // posicao no vetor correspondente ao kind
 };
 
+// ---------------------------------------------------------------------------
+// O ENCAIXE DOS 1280x720 NA JANELA (LETTERBOX)
+// ---------------------------------------------------------------------------
+// Os tres numeros que levam a resolucao virtual ao tamanho atual da janela:
+// quanto esticar, e quanto sobra de barra preta de cada lado.
+//
+// Viram struct em vez de tres locais do main() porque sao usados em DOIS
+// lugares separados por meio laco - o fitViewportToWindow(), no topo, que os
+// calcula e desfaz a escala no mouse; e o drawGameTexture(), no fim, que
+// estica a textura. Os dois tem que concordar, e com a struct a concordancia
+// e estrutural, em vez de "tres locais que continuam no escopo".
+struct ViewportFit {
+    float scale;     // fator que leva 1280x720 ao tamanho da janela
+    float offsetX;   // barra preta a esquerda (e a direita)
+    float offsetY;   // barra preta em cima (e embaixo)
+};
+
 #endif   // GAME_TYPES_H

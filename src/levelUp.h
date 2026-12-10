@@ -37,4 +37,20 @@ void openLevelUpScreen();
 //              justamente por causa disso.
 void handleLevelUpChoice(GameState frameState);
 
+// ---- O BRILHO DO LEVEL UP ----
+// Um frame da animacao que toca ao subir de nivel, e a porta por onde a tela
+// de melhoria abre: quando o ultimo quadro passa, chama o openLevelUpScreen().
+//
+// O jogo NAO para durante o brilho - o player anda, atira e pode levar dano.
+// Dai a guarda na hora de abrir: morrer durante o brilho encerra a partida, e
+// a tela de melhoria nao pode subir por cima do game over.
+//
+// NAO PODE MORAR ONDE O EFEITO NASCE. Quem liga o run.effectPlaying e o
+// grantXp(), no runProgression.cpp, que e modulo PURO - nao conhece GAME nem
+// player, e catorze testes linkam ele sozinho. Por o contador la obrigaria
+// aquele arquivo a ler GAME.gameState e a chamar openLevelUpScreen(), e os
+// catorze passariam a arrastar o jogo inteiro atras. Entao o contador mora do
+// lado da CONSEQUENCIA dele, que e esta tela.
+void updateLevelUpGlow();
+
 #endif   // LEVEL_UP_H

@@ -336,3 +336,75 @@ void loadGameSprites() {
     // zombieSprites). Eram dois PNGs lidos do disco a cada abertura do jogo.
     SetTextureWrap(uiTextures.background, TEXTURE_WRAP_REPEAT);
 }
+
+// ---- DESCARREGAR ----
+// O par do loadGameSprites(); ver o sprites.h. A ordem e a mesma em que o
+// load carrega, para dar para conferir os dois lado a lado.
+void unloadGameSprites() {
+    UnloadTexture(uiTextures.background);
+    UnloadTexture(uiTextures.menuBackground);
+    UnloadTexture(uiTextures.skillTreeBackground);
+    UnloadTexture(uiTextures.defenseStatsIcon);
+    UnloadTexture(uiTextures.attackStatsIcon);
+    UnloadTexture(uiTextures.speedStatsIcon);
+    UnloadTexture(uiTextures.luckStatsIcon);
+    UnloadTexture(uiTextures.skullIcon);
+
+    UnloadTexture(kitsuneSprites.idle);
+    UnloadTexture(kitsuneSprites.run);
+    UnloadTexture(kitsuneSprites.attack);
+    UnloadTexture(kitsuneSprites.dead);
+
+    UnloadTexture(gangsterSprites.idle);
+    UnloadTexture(gangsterSprites.run);
+    UnloadTexture(gangsterSprites.attack);
+    UnloadTexture(gangsterSprites.dead);
+
+    UnloadTexture(soldierSprites.idle);
+    UnloadTexture(soldierSprites.run);
+    UnloadTexture(soldierSprites.attack);
+    UnloadTexture(soldierSprites.dead);
+
+    UnloadTexture(propSprites.tree1);
+    UnloadTexture(propSprites.tree2);
+    UnloadTexture(propSprites.bush);
+    UnloadTexture(propSprites.rock);
+
+    UnloadTexture(zombieSprites.walk);
+    UnloadTexture(zombieSprites.idle);
+    UnloadTexture(zombieSprites.attack);
+    UnloadTexture(zombieSprites.dead);
+    UnloadTexture(skeletonSprites.walk);
+    UnloadTexture(skeletonSprites.idle);
+    UnloadTexture(skeletonSprites.attack);
+    UnloadTexture(skeletonSprites.dead);
+    UnloadTexture(skeletonSprites.hit);
+    UnloadTexture(minotaur1Sprites.walk);
+    UnloadTexture(minotaur1Sprites.idle);
+    UnloadTexture(minotaur1Sprites.attack);
+    UnloadTexture(minotaur1Sprites.dead);
+    UnloadTexture(minotaur2Sprites.walk);
+    UnloadTexture(minotaur2Sprites.idle);
+    UnloadTexture(minotaur2Sprites.attack);
+    UnloadTexture(minotaur2Sprites.dead);
+    UnloadTexture(minotaur3Sprites.walk);
+    UnloadTexture(minotaur3Sprites.idle);
+    UnloadTexture(minotaur3Sprites.attack);
+    UnloadTexture(minotaur3Sprites.dead);
+
+    UnloadTexture(effectsSprites.coin);
+    UnloadTexture(effectsSprites.axe);
+    UnloadTexture(effectsSprites.hitSpark);
+    UnloadTexture(effectsSprites.dashTrail);
+    UnloadTexture(effectsSprites.levelUp);
+    UnloadTexture(effectsSprites.projectile);
+    UnloadTexture(effectsSprites.healOrb);
+    UnloadTexture(effectsSprites.healSparkle);
+    UnloadTexture(effectsSprites.lightning);
+
+    // O lobo nao tem Dead.png: wolfSprites.dead aponta para a MESMA textura do
+    // idle. Descarregar os dois daria UnloadTexture duas vezes no mesmo id.
+    UnloadTexture(wolfSprites.idle);
+    UnloadTexture(wolfSprites.walk);
+    UnloadTexture(wolfSprites.attack);
+}

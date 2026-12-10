@@ -34,6 +34,16 @@ extern UiTextures uiTextures;
 // Carrega TODAS as texturas do jogo. Chamar uma vez, depois do InitWindow.
 void loadGameSprites();
 
+// O par do loadGameSprites(): devolve ao driver tudo o que ele carregou, na
+// saida do jogo. Os dois tem que andar juntos - textura nova no load sem a
+// linha correspondente aqui vaza, e nao da erro nenhum, porque o sistema
+// operacional recolhe tudo quando o processo morre de todo jeito. So aparece
+// se alguem um dia reiniciar o jogo sem fechar o processo.
+//
+// NAO descarrega a render texture dos 1280x720: aquela e criada no main(), e
+// morre la, no UnloadRenderTexture().
+void unloadGameSprites();
+
 extern PlayerSprites kitsuneSprites;
 extern PlayerSprites gangsterSprites;
 extern PlayerSprites soldierSprites;

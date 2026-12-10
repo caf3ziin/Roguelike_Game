@@ -163,25 +163,12 @@ int main() {
         //----------------------------------------------------------------------------------
         // Update your variables here
 
-        // ---------------- ESCALA DA JANELA (LETTERBOX) ----------------
-        // Fator que leva os 1280x720 do jogo ao tamanho atual da janela. O
-        // fminf mantem a proporcao: o que sobra vira barra preta, em vez de
-        // esticar a imagem ou revelar mundo que nao deveria aparecer.
-        const float viewScale = fminf(
-            (float)GetScreenWidth()  / (float)GAME.screen.Width,
-            (float)GetScreenHeight() / (float)GAME.screen.Height);
-        const float viewOffsetX =
-            (GetScreenWidth()  - GAME.screen.Width  * viewScale) * 0.5f;
-        const float viewOffsetY =
-            (GetScreenHeight() - GAME.screen.Height * viewScale) * 0.5f;
-
-        // Desfaz essa escala no mouse. E o que faz o GetMousePosition() do
-        // resto do frame continuar devolvendo coordenada de 1280x720, e por
-        // isso nenhum dos botoes precisou ser mexido.
-        // Precisa vir aqui no topo: o primeiro GetMousePosition() do frame
-        // acontece logo abaixo, na checagem dos botoes do menu.
-        SetMouseOffset((int)-viewOffsetX, (int)-viewOffsetY);
-        SetMouseScale(1.0f / viewScale, 1.0f / viewScale);
+        // O encaixe dos 1280x720 na janela, e a escala desfeita no mouse. Tem
+        // que vir antes do primeiro tratador de clique do frame: e o que faz
+        // o GetMousePosition() devolver na escala do uiLayout.h. O fit volta
+        // para ser usado no fim, ao esticar a textura. Mora no
+        // userInterface.cpp.
+        const ViewportFit fit = fitViewportToWindow();
 
         // Estado em que o frame COMECOU. Toda checagem de clique abaixo usa isto,
         // e nao o GAME.gameState atual.
@@ -233,46 +220,12 @@ int main() {
         // dos tratadores de clique, no userInterface.cpp.
         handleScreenKeys(xpOrbMode);
 
-        // ---------------- BRILHO DE CURA ----------------
-        // Toca uma vez e para. Em tempo real, como o de level up, e sem travar
-        // nada: e so um aviso visual de que a vida subiu.
-        if (player.healEffectPlaying) {
-            player.healEffectTimer += GetFrameTime();
-
-            if (player.healEffectTimer >= healEffectFrameDuration) {
-                player.healEffectTimer -= healEffectFrameDuration;
-                player.healEffectFrame++;
-
-                if (player.healEffectFrame >= effectsSprites.healSparkleFrames) {
-                    player.healEffectPlaying = false;
-                    player.healEffectFrame = 0;
-                }
-            }
-        }
-
-        // ---------------- EFEITO DE LEVEL UP ----------------
-        // Roda em TEMPO REAL e com o jogo seguindo normalmente: o player ainda
-        // anda, atira e pode levar dano enquanto o brilho toca. So quando a
-        // animacao acaba e que a tela de melhoria abre.
-        if (GAME.run.effectPlaying) {
-            GAME.run.effectTimer += GetFrameTime();
-
-            if (GAME.run.effectTimer >= levelUpFrameDuration) {
-                GAME.run.effectTimer -= levelUpFrameDuration;
-                GAME.run.effectFrame++;
-
-                if (GAME.run.effectFrame >= effectsSprites.levelUpFrames) {
-                    GAME.run.effectPlaying = false;
-                    GAME.run.effectFrame = 0;
-
-                    // So abre se a run ainda estiver de pe. Morrer durante o
-                    // brilho encerra a partida, e a tela de melhoria nao pode
-                    // subir por cima do game over.
-                    if (GAME.gameState == PLAYING && GAME.run.pendingLevelUps > 0)
-                        openLevelUpScreen();
-                }
-            }
-        }
+        // Os dois brilhos de um frame: a faisca da cura e o do level up. Os
+        // dois rodam em tempo real e sem travar nada, e o do level up e quem
+        // abre a tela de melhoria quando o ultimo quadro passa. Moram no
+        // combat.cpp e no levelUp.cpp.
+        updateHealGlow();
+        updateLevelUpGlow();
 
         handleLevelUpChoice(frameState);
 
@@ -452,26 +405,7 @@ int main() {
         BeginDrawing();
             ClearBackground(BLACK);   // as barras do letterbox
 
-            DrawTexturePro(
-                screenTarget.texture,
-                // Altura NEGATIVA de proposito: render texture vem espelhada no
-                // eixo Y pelo OpenGL. Sem o sinal, o jogo aparece de cabeca para baixo.
-                (Rectangle){
-                    0.0f,
-                    0.0f,
-                    (float)screenTarget.texture.width,
-                    -(float)screenTarget.texture.height
-                },
-                (Rectangle){
-                    viewOffsetX,
-                    viewOffsetY,
-                    GAME.screen.Width * viewScale,
-                    GAME.screen.Height * viewScale
-                },
-                (Vector2){ 0.0f, 0.0f },
-                0.0f,
-                WHITE
-            );
+            drawGameTexture(screenTarget, fit);
         EndDrawing();
     }
 
@@ -485,72 +419,9 @@ int main() {
 
     UnloadRenderTexture(screenTarget);
 
-    UnloadTexture(uiTextures.background);
-    UnloadTexture(uiTextures.menuBackground);
-    UnloadTexture(uiTextures.skillTreeBackground);
-    UnloadTexture(uiTextures.defenseStatsIcon);
-    UnloadTexture(uiTextures.attackStatsIcon);
-    UnloadTexture(uiTextures.speedStatsIcon);
-    UnloadTexture(uiTextures.luckStatsIcon);
-    UnloadTexture(uiTextures.skullIcon);
-
-    UnloadTexture(kitsuneSprites.idle);
-    UnloadTexture(kitsuneSprites.run);
-    UnloadTexture(kitsuneSprites.attack);
-    UnloadTexture(kitsuneSprites.dead);
-
-    UnloadTexture(gangsterSprites.idle);
-    UnloadTexture(gangsterSprites.run);
-    UnloadTexture(gangsterSprites.attack);
-    UnloadTexture(gangsterSprites.dead);
-
-    UnloadTexture(soldierSprites.idle);
-    UnloadTexture(soldierSprites.run);
-    UnloadTexture(soldierSprites.attack);
-    UnloadTexture(soldierSprites.dead);
-
-    UnloadTexture(propSprites.tree1);
-    UnloadTexture(propSprites.tree2);
-    UnloadTexture(propSprites.bush);
-    UnloadTexture(propSprites.rock);
-
-    UnloadTexture(zombieSprites.walk);
-    UnloadTexture(zombieSprites.idle);
-    UnloadTexture(zombieSprites.attack);
-    UnloadTexture(zombieSprites.dead);
-    UnloadTexture(skeletonSprites.walk);
-    UnloadTexture(skeletonSprites.idle);
-    UnloadTexture(skeletonSprites.attack);
-    UnloadTexture(skeletonSprites.dead);
-    UnloadTexture(skeletonSprites.hit);
-    UnloadTexture(minotaur1Sprites.walk);
-    UnloadTexture(minotaur1Sprites.idle);
-    UnloadTexture(minotaur1Sprites.attack);
-    UnloadTexture(minotaur1Sprites.dead);
-    UnloadTexture(minotaur2Sprites.walk);
-    UnloadTexture(minotaur2Sprites.idle);
-    UnloadTexture(minotaur2Sprites.attack);
-    UnloadTexture(minotaur2Sprites.dead);
-    UnloadTexture(minotaur3Sprites.walk);
-    UnloadTexture(minotaur3Sprites.idle);
-    UnloadTexture(minotaur3Sprites.attack);
-    UnloadTexture(minotaur3Sprites.dead);
-
-    UnloadTexture(effectsSprites.coin);
-    UnloadTexture(effectsSprites.axe);
-    UnloadTexture(effectsSprites.hitSpark);
-    UnloadTexture(effectsSprites.dashTrail);
-    UnloadTexture(effectsSprites.levelUp);
-    UnloadTexture(effectsSprites.projectile);
-    UnloadTexture(effectsSprites.healOrb);
-    UnloadTexture(effectsSprites.healSparkle);
-    UnloadTexture(effectsSprites.lightning);
-
-    // O lobo nao tem Dead.png: wolfSprites.dead aponta para a MESMA textura do
-    // idle. Descarregar os dois daria UnloadTexture duas vezes no mesmo id.
-    UnloadTexture(wolfSprites.idle);
-    UnloadTexture(wolfSprites.walk);
-    UnloadTexture(wolfSprites.attack);
+    // Devolve ao driver tudo o que o loadGameSprites() carregou. Mora no
+    // sprites.cpp, do lado do load, para os dois darem para conferir.
+    unloadGameSprites();
 
     audioShutdown();
     CloseWindow();        // Close window and OpenGL context

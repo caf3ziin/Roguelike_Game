@@ -113,6 +113,19 @@ int  GetCurrentMonitor(void)       { return 0; }
 int  GetMonitorWidth(int monitor)  { (void)monitor; return 1920; }
 int  GetMonitorHeight(int monitor) { (void)monitor; return 1080; }
 
+// A janela devolve exatamente os 1280x720 da resolucao virtual. Com isso o
+// fitViewportToWindow() da scale 1.0 e offset zero, ou seja, o caso sem
+// letterbox - que e o unico determinavel sem janela de verdade, e o que torna
+// qualquer teste da conta legivel: qualquer numero diferente de 1 e 0 vem da
+// conta, e nao do tamanho da tela.
+int  GetScreenWidth(void)          { return 1280; }
+int  GetScreenHeight(void)         { return 720; }
+
+// Setters do mouse: no-op. Quem consulta e o GetMousePosition, que devolve a
+// origem fixa de qualquer jeito.
+void SetMouseOffset(int x, int y)       { (void)x;(void)y; }
+void SetMouseScale(float sx, float sy)  { (void)sx;(void)sy; }
+
 // Audio: o dispositivo nunca e aberto. Tudo no-op; nada aqui devolve valor
 // que alguem compare.
 void  InitAudioDevice(void)                        { }

@@ -1660,3 +1660,56 @@ void handleScreenKeys(XpOrbMode xpOrbMode) {
         // escolher antes de poder pausar de novo.
     }
 }
+
+
+// ---- O ENCAIXE DA JANELA ----
+// Ver o userInterface.h: as duas sao chamadas no topo e no fim do frame, e o
+// par existe para os dois lados concordarem.
+ViewportFit fitViewportToWindow() {
+    ViewportFit fit;
+
+    // Fator que leva os 1280x720 do jogo ao tamanho atual da janela. O
+    // fminf mantem a proporcao: o que sobra vira barra preta, em vez de
+    // esticar a imagem ou revelar mundo que nao deveria aparecer.
+    fit.scale = fminf(
+        (float)GetScreenWidth()  / (float)GAME.screen.Width,
+        (float)GetScreenHeight() / (float)GAME.screen.Height);
+    fit.offsetX =
+        (GetScreenWidth()  - GAME.screen.Width  * fit.scale) * 0.5f;
+    fit.offsetY =
+        (GetScreenHeight() - GAME.screen.Height * fit.scale) * 0.5f;
+
+    // Desfaz essa escala no mouse. E o que faz o GetMousePosition() do
+    // resto do frame continuar devolvendo coordenada de 1280x720, e por
+    // isso nenhum dos botoes precisou ser mexido.
+    // "Logo abaixo" era verdade quando isto morava no main(); hoje o
+    // primeiro GetMousePosition() do frame acontece no primeiro tratador de
+    // clique que o main() chama, e esta funcao tem que vir antes dele.
+    SetMouseOffset((int)-fit.offsetX, (int)-fit.offsetY);
+    SetMouseScale(1.0f / fit.scale, 1.0f / fit.scale);
+
+    return fit;
+}
+
+void drawGameTexture(RenderTexture2D target, ViewportFit fit) {
+    DrawTexturePro(
+        target.texture,
+        // Altura NEGATIVA de proposito: render texture vem espelhada no
+        // eixo Y pelo OpenGL. Sem o sinal, o jogo aparece de cabeca para baixo.
+        (Rectangle){
+            0.0f,
+            0.0f,
+            (float)target.texture.width,
+            -(float)target.texture.height
+        },
+        (Rectangle){
+            fit.offsetX,
+            fit.offsetY,
+            GAME.screen.Width * fit.scale,
+            GAME.screen.Height * fit.scale
+        },
+        (Vector2){ 0.0f, 0.0f },
+        0.0f,
+        WHITE
+    );
+}

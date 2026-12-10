@@ -6,6 +6,7 @@
 #include "uiLayout.h"
 #include "runProgression.h"
 #include "powers.h"
+#include "sprites.h"   // effectsSprites.levelUpFrames, no brilho do level up
 
 using namespace std;
 
@@ -135,6 +136,33 @@ void handleLevelUpChoice(GameState frameState) {
             } else {
                 GAME.run.selected = -1;
                 GAME.gameState = PLAYING;
+            }
+        }
+    }
+}
+
+// ---- O BRILHO DO LEVEL UP ----
+// Ver o levelUp.h: por que o contador nao mora onde o efeito nasce.
+void updateLevelUpGlow() {
+    // Roda em TEMPO REAL e com o jogo seguindo normalmente: o player ainda
+    // anda, atira e pode levar dano enquanto o brilho toca. So quando a
+    // animacao acaba e que a tela de melhoria abre.
+    if (GAME.run.effectPlaying) {
+        GAME.run.effectTimer += GetFrameTime();
+
+        if (GAME.run.effectTimer >= levelUpFrameDuration) {
+            GAME.run.effectTimer -= levelUpFrameDuration;
+            GAME.run.effectFrame++;
+
+            if (GAME.run.effectFrame >= effectsSprites.levelUpFrames) {
+                GAME.run.effectPlaying = false;
+                GAME.run.effectFrame = 0;
+
+                // So abre se a run ainda estiver de pe. Morrer durante o
+                // brilho encerra a partida, e a tela de melhoria nao pode
+                // subir por cima do game over.
+                if (GAME.gameState == PLAYING && GAME.run.pendingLevelUps > 0)
+                    openLevelUpScreen();
             }
         }
     }
